@@ -11,8 +11,8 @@ title: 11 entities
 | 模块 id | `entities` |
 | Maven | `net.ornithemc.osl-gen2:entities:0.1.3+mc16w32a-mc18w01a` |
 | 端 | 双端 |
-| 依赖 | `ploceus.dependOslModule('entities', '0.24.0')` |
-| 依赖的 OSL 模块 | `core`, `entrypoints`, `registries` |
+| 依赖 | `ploceus.dependOslModule('0.24.0', 'entities')` |
+| 依赖的 OSL 模块 | 直接声明（`osl_dependencies`）：`core`, `entrypoints`, `registries`；`fabric.mod.json` 的 `depends` 还包含：`lifecycle-events`, `executors`, `text-components`, `networking`, `networking-impl` |
 
 原版 1.12.2 的实体类型注册表（`Entities.REGISTRY`）在 `Entities` 类静态初始化时一次性填好，同时维护一张按数字 ID 索引的实体名列表，两者都不对外开放。本模块把注册表包装成 OSL 的 `Registry<EntityType<?>>`，在原版实体全部注册完成后抛出 `EntityEvents.REGISTER_ENTITY_TYPES`；注册时它会把你的实体类登记进原版注册表与实体名列表，并让数据修复表认识你生成的老式 ID。实体类型注册表同样已登记进 ID 同步。
 

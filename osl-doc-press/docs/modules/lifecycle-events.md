@@ -15,7 +15,8 @@ title: 17 lifecycle-events
 | 模块 id | `lifecycle-events` |
 | Maven | `net.ornithemc.osl-gen2:lifecycle-events:0.6.1+mc13w36a-mc19w07a` |
 | 端 | 双端（`environment: "*"`；客户端类只在客户端存在） |
-| 依赖 | `ploceus.dependOslModule('lifecycle-events', '0.24.0')` |
+| 依赖 | `ploceus.dependOslModule('0.24.0', 'lifecycle-events')` |
+| 依赖的 OSL 模块 | `core`, `entrypoints`（直接声明与 `fabric.mod.json` 一致） |
 
 其它 mod 里的 `mods.toml`/`FMLInitializationEvent` 那套钩子在 Ornithe 上不存在，本模块把它们换成一串静态 `Event` 字段：`BOOTSTRAP_*`（注册表引导）、`MinecraftClientEvents`（客户端启动/关闭/tick）、`ClientWorldEvents`（客户端世界 tick）、`MinecraftServerEvents`（服务端启动/关闭/tick/世界加载，**单人集成服务器与专用服务器都会触发**）、`ServerWorldEvents`（每个维度 tick）。配合 `MinecraftInstance` / `MinecraftServerInstance` 两个实例访问器，就能在不写 mixin 的情况下覆盖绝大多数"我需要一个入口"的场景。
 

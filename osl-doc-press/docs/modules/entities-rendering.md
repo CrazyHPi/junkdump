@@ -11,7 +11,8 @@ title: 12 entities-rendering
 | 模块 id | `entities-rendering` |
 | Maven | `net.ornithemc.osl-gen2:entities-rendering:0.1.0+mc14w05a-mc1.14.4` |
 | 端 | 仅客户端 |
-| 依赖 | `ploceus.dependOslModule('entities-rendering', '0.24.0')`（另需 `core`、`entrypoints`） |
+| 依赖 | `ploceus.dependOslModule('0.24.0', 'entities-rendering')` |
+| 依赖的 OSL 模块 | `core`, `entrypoints`（直接声明与 `fabric.mod.json` 一致） |
 
 模块整体用途：1.12.2 的原版 `EntityRenderDispatcher` 把「实体类 → 渲染器」的表放在私有字段里，构造时硬编码登记全部原版渲染器，第三方实体没有正规登记途径。本模块在分派器构造、原版登记完成之后触发事件，把这个动作包装成 API：给出实体类和一个「拿到分派器再返回渲染器」的工厂，插入由 OSL 完成。因为涉及渲染，模块仅客户端。
 

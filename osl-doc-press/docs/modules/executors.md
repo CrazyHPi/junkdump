@@ -11,7 +11,8 @@ title: 14 executors
 | 模块 id | `executors` |
 | Maven | `net.ornithemc.osl-gen2:executors:0.1.1+mc14w21a-mc1.13.2` |
 | 端 | 双端 |
-| 依赖 | `ploceus.dependOslModule('executors', '0.24.0')` |
+| 依赖 | `ploceus.dependOslModule('0.24.0', 'executors')` |
+| 依赖的 OSL 模块 | `core`（直接声明与 `fabric.mod.json` 一致） |
 
 做 mod 时经常需要"后台算，主线程用"：读文件、解析数据、压缩区块都不该占用 tick 线程；而改世界、改渲染状态又只能在主线程做。本模块提供两半：`BackgroundExecutor.get()` 给出一个由 OSL 统一管理（随游戏关闭而关闭）的后台线程池；`MainThreadExecutor` 被注入到 `Minecraft` 与 `MinecraftServer`，让你能把任务排回主线程队列，并能判断"我现在是不是在主线程上"。
 

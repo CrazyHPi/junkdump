@@ -11,7 +11,8 @@ title: 07 branding
 | 模块 id | `branding` |
 | Maven | `net.ornithemc.osl-gen2:branding:0.4.4+mc16w05b-mc1.12.2` |
 | 端 | 仅客户端（`environment: "client"`） |
-| 依赖 | `ploceus.dependOslModule('branding', '0.24.0')` |
+| 依赖 | `ploceus.dependOslModule('0.24.0', 'branding')` |
+| 依赖的 OSL 模块 | `core`, `entrypoints`, `lifecycle-events`（直接声明与 `fabric.mod.json` 一致） |
 
 模块把"品牌字符串"抽象成若干**上下文**（`BrandingContext`），每个上下文各自维护一串**组件**（component）。每个组件由一个 `Operation` 决定如何作用在字符串上，并带一个 `priority` 决定先后顺序。mod 只需在启动时往对应上下文里挑一个唯一的 key 注册组件，OSL 在渲染标题界面与调试界面时把整条组件链跑一遍，拼出最终文本。
 

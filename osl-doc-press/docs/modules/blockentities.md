@@ -11,7 +11,8 @@ title: 05 blockentities
 | 模块 id | `blockentities` |
 | Maven | `net.ornithemc.osl-gen2:blockentities:0.1.1+mc16w32a-mc18w01a` |
 | 端 | 双端 |
-| 依赖 | `ploceus.dependOslModule('blockentities', '0.24.0')`（另需 `core`、`entrypoints`、`registries`） |
+| 依赖 | `ploceus.dependOslModule('0.24.0', 'blockentities')` |
+| 依赖的 OSL 模块 | 直接声明（`osl_dependencies`）：`core`, `entrypoints`, `registries`；`fabric.mod.json` 的 `depends` 还包含：`lifecycle-events`, `executors`, `text-components`, `networking`, `networking-impl` |
 
 模块整体用途：1.12.2 的方块实体没有「注册类型」这一步，原版靠 `BlockEntity.REGISTRY` 把「id 字符串 → 类」登记起来，存档里只写 id 字符串。本模块把这个表包装成 OSL 的注册表：你可以给自定义方块实体分配命名空间 id（如 `example:cookie`），拿到稳定的数字 id，并让它出现在原版的 id→类映射里，从而正常参与 `BlockEntity` 的创建、存档与读档；同时模块会为这些自定义 id 补上数据修复（DataFixer）映射，旧存档里残留的短 id 也能被纠正。注册入口是启动期的一个事件，不要在静态初始化里抢跑（见下文「注册时机」）。
 

@@ -11,7 +11,8 @@ title: 16 keybinds
 | 模块 id | `keybinds` |
 | Maven | `net.ornithemc.osl-gen2:keybinds:0.3.0+mc17w16a-mc1.12.2` |
 | 端 | 仅客户端（`environment: "client"`） |
-| 依赖 | `ploceus.dependOslModule('keybinds', '0.24.0')` |
+| 依赖 | `ploceus.dependOslModule('0.24.0', 'keybinds')` |
+| 依赖的 OSL 模块 | `core`（直接声明与 `fabric.mod.json` 一致） |
 
 1.12.2 原版把按键列表放在 `GameOptions.keyBindings` 里，构造设置时一次性建好，之后没有公开的扩展点，所以 mod 只能靠反射/ASM。本模块在 `GameOptions` 构造、读取 `options.txt` **之前**插入一次回调，让你把按键加进那份数组；因为早于读取，玩家上一次设置的键位能被原版正常匹配回来。
 

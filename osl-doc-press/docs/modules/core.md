@@ -12,7 +12,8 @@ title: 01 core
 | Maven | `net.ornithemc.osl-gen2:core:0.13.0+mc14w27a-mc1.14.4` |
 | 模块版本 | `0.13.0`（`libraries/core/gradle.properties`） |
 | 端 | 双端（api 只有一套，客户端/服务端通用） |
-| 依赖 | `ploceus.dependOslModule('core', '0.13.0')` |
+| 依赖 | `ploceus.dependOslModule('0.24.0', 'core')` |
+| 依赖的 OSL 模块 | —（没有 OSL 模块依赖） |
 
 core 本身不注册任何游戏内容、不做渲染、不碰网络，它只提供其它 OSL 模块和 mod 自己反复需要的基础设施：一个不依赖 Minecraft 的极小事件容器、把 `DataInputStream` / `DataOutputStream` 与 quilt-parsers 的 JSON 读写包成"一条流 / 一个文件"的助手、一组键值注册表类型，以及若干被重写成跨版本稳定形态的工具类（原版这些类型在不同 MC 版本里名字和行为都不一样）。
 

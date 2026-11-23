@@ -11,7 +11,8 @@ title: 10 crash-reports
 | 模块 id | `crash-reports` |
 | Maven | `net.ornithemc.osl-gen2:crash-reports:0.1.0+mc1.4.3-mc1.14.4` |
 | 端 | 双端 |
-| 依赖 | `ploceus.dependOslModule('crash-reports', '0.24.0')` |
+| 依赖 | `ploceus.dependOslModule('0.24.0', 'crash-reports')` |
+| 依赖的 OSL 模块 | `core`, `entrypoints`（直接声明与 `fabric.mod.json` 一致） |
 
 原版崩溃报告（`net.minecraft.util.crash.CrashReport`）在 1.12.2 上字段是私有的、分段只能靠内部类拼，mod 想加一段调试信息几乎无从下手。本模块把"标题 / 异常 / 系统详情分段 / 自定义分段 / 保存到文件 / 生成文本"抽成 `CrashReport` 接口，并让原版类通过接口注入实现它，因此**游戏自己产出的崩溃报告也能直接当 API 用**。此外还提供"崩溃时自动回调"的 `CrashListener`，以及构造"带报告的异常"的工具方法。
 

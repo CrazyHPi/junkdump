@@ -11,8 +11,8 @@ title: 02 biomes
 | 模块 id | `biomes` |
 | Maven | `net.ornithemc.osl-gen2:biomes:0.1.1+mc16w02a-mc18w05a` |
 | 端 | 双端 |
-| 依赖 | `ploceus.dependOslModule('biomes', '0.24.0')` |
-| 依赖的 OSL 模块 | `core`, `entrypoints`, `registries`, `localization` |
+| 依赖 | `ploceus.dependOslModule('0.24.0', 'biomes')` |
+| 依赖的 OSL 模块 | 直接声明（`osl_dependencies`）：`core`, `entrypoints`, `registries`, `localization`；`fabric.mod.json` 的 `depends` 还包含：`lifecycle-events`, `executors`, `text-components`, `networking`, `networking-impl`, `crash-reports`, `resource-loader` |
 
 原版 1.12.2 的生物群系注册表只对内部开放，注册时机也卡得很死（`Biome` 类静态初始化时一次性建好）。本模块把这张表包装成 OSL 注册表，在 `Biome` 类初始化末尾抛出 `BiomeEvents.REGISTER_BIOMES`，于是你可以在那里登记自己的群系，并借助 `BiomeSettings` 构造原版风格的群系参数。它同时把这个注册表登记进了 ID 同步，所以客户端与服务端的生物群系数字 ID 会自动对齐。
 

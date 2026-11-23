@@ -11,7 +11,8 @@ title: 18 localization
 | 模块 id | `localization` |
 | Maven | `net.ornithemc.osl-gen2:localization:0.2.1+mc13w26a-mc18w01a` |
 | 端 | 双端（`environment: "*"`，但翻译数据来自客户端语言系统） |
-| 依赖 | `ploceus.dependOslModule('localization', '0.24.0')` |
+| 依赖 | `ploceus.dependOslModule('0.24.0', 'localization')` |
+| 依赖的 OSL 模块 | 直接声明（`osl_dependencies`）：`core`, `entrypoints`, `resource-loader`；`fabric.mod.json` 的 `depends` 还包含：`lifecycle-events`, `executors`, `crash-reports`, `text-components` |
 
 1.12.2 的翻译 API 只有 `I18n` 那种"传键拿字符串"的弱接口，既不支持命名空间，也不方便做带参数的格式化和"取不到就用默认值"。本模块提供 `L10n`（`get` / `getOrDefault` / `has` / `getLanguage`），并把**原版语言文件 + 各命名空间 `assets/<ns>/lang/...`** 合并进同一张表，因此 mod 的翻译可以完全放在自己的命名空间里，不会和别的 mod 撞键。`Language` / `LanguageMetadata` 则描述了"语言"本身，以及资源包如何声明一门新语言。
 

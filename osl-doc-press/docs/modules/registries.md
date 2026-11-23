@@ -11,8 +11,8 @@ title: 20 registries
 | 模块 id | `registries` |
 | Maven | `net.ornithemc.osl-gen2:registries:0.4.0+mc14w27a-mc17w46a` |
 | 端 | 双端 |
-| 依赖 | `ploceus.dependOslModule('registries', '0.24.0')` |
-| 依赖的 OSL 模块 | `core`, `entrypoints`, `lifecycle-events`, `executors`, `networking`, `networking-impl` |
+| 依赖 | `ploceus.dependOslModule('0.24.0', 'registries')` |
+| 依赖的 OSL 模块 | 直接声明（`osl_dependencies`）：`core`, `entrypoints`, `lifecycle-events`, `executors`, `networking`, `networking-impl`；`fabric.mod.json` 的 `depends` 还包含：`text-components` |
 
 本模块提供三件事：**注册表框架**（`Registry` 及配套接口，可用来登记你自己的一类内容）、**命名与资源键**（`ResourceKey` / `NamespacedIdentifier`，给每个条目一个稳定名字）、以及**数字 ID 同步**（`SyncedRegistries`，让客户端与服务端、存档与当前游戏对同一个内容使用同一个数字 ID）。`blocks`、`items`、`biomes`、`entities` 等模块都是在它之上包装原版注册表的薄壳。
 

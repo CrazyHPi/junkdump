@@ -11,8 +11,8 @@ title: 03 blocks
 | 模块 id | `blocks` |
 | Maven | `net.ornithemc.osl-gen2:blocks:0.3.1+mc15w36a-mc17w46a` |
 | 端 | 双端 |
-| 依赖 | `ploceus.dependOslModule('blocks', '0.24.0')` |
-| 依赖的 OSL 模块 | `core`, `entrypoints`, `blockstates`, `registries` |
+| 依赖 | `ploceus.dependOslModule('0.24.0', 'blocks')` |
+| 依赖的 OSL 模块 | 直接声明（`osl_dependencies`）：`core`, `entrypoints`, `blockstates`, `registries`；`fabric.mod.json` 的 `depends` 还包含：`lifecycle-events`, `executors`, `text-components`, `networking`, `networking-impl` |
 
 原版 1.12.2 的 `Block.REGISTRY` 是内部结构，注册时机也只开在 `Block.init` 里。本模块把这张表包装成 OSL 的 `DefaultedRegistry<Block>`，在原版方块全部注册完成之后抛出 `BlockEvents.REGISTER_BLOCKS`，让你在那里登记自己的方块。注册表同时被登记进 ID 同步（含方块状态表、挖掘统计数组、客户端方块颜色表），所以数字 ID 会在客户端与服务端、存档之间自动对齐。
 

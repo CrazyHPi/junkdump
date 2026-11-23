@@ -12,7 +12,8 @@ title: 19 networking
 | Maven | `net.ornithemc.osl-gen2:networking:0.12.0+mc13w41a-mc18w30b` |
 | 版本 | `0.12.0+mc13w41a-mc18w30b`（1.12.2 命中该子工程） |
 | 端 | 双端（客户端 / 服务端都有 API，包 `fabric.mod.json` 的 `environment` 为 `*`） |
-| 依赖 | `ploceus.dependOslModule('networking', '0.24.0')`；传递依赖 `core`、`executors`、`text-components` |
+| 依赖 | `ploceus.dependOslModule('0.24.0', 'networking')` |
+| 依赖的 OSL 模块 | 直接声明（`osl_dependencies`）：`core`, `executors`, `text-components`；`fabric.mod.json` 的 `depends` 还包含：`entrypoints` |
 
 OSL networking 在 Vanilla 的 `CustomPayload`（1.12.2 的 `CustomPayloadC2SPacket` / `CustomPayloadS2CPacket`）之上加了一层"通道注册表 + 监听器 + 握手"。通道是 `NamespacedIdentifier`（如 `example:cookie`）；收发时可以选择直接读写 `PacketBuffer`、自己实现 `PacketPayload`、或传 `byte[]`。模块在登录时会用一个内部保留通道（`osl:handshake`）交换双方的监听器列表，因此 `send` 默认只在"对面确实监听这个通道"时才真正发包，避免刷屏与无意义流量。
 

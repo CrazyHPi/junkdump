@@ -12,7 +12,8 @@ title: 22 text-components
 | Maven | `net.ornithemc.osl-gen2:text-components:0.2.0+mc13w36a-mc1.14.4` |
 | 模块版本 | `0.2.0`（`libraries/text-components/gradle.properties`） |
 | 端 | 双端（api 只有一套，客户端/服务端共用同一批类） |
-| 依赖 | `ploceus.dependOslModule('text-components', '0.2.0')`；运行期还需要 `core` 与 `entrypoints` 模块（源码声明 `osl_dependencies = core:0.7.0,entrypoints:0.5.0`），以及 brigadier（模块里是 `compileOnly`，需由依赖方提供） |
+| 依赖 | `ploceus.dependOslModule('0.24.0', 'text-components')` |
+| 依赖的 OSL 模块 | `core`, `entrypoints`（直接声明与 `fabric.mod.json` 一致）；另需 brigadier（模块里是 `compileOnly`，要由依赖方提供） |
 
 Minecraft 的文本类型在各版本里反复改名、拆类（1.12.2 是"聊天组件"，1.13+ 才有 `Text` / `MutableText`、`Style` 的完整 JSON 支持）。text-components 把"拼文本、加样式、加点击/悬停、序列化成 JSON、塞给原版显示"这一整套抽象成自己的 API：你用 `net.ornithemc.osl.text.api` 下的类型写代码，逻辑不随版本变化，只在"要真正显示 / 交给原版"时才用 `TextComponents.convert(...)` 转一次。
 

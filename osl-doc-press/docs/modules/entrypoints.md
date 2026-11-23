@@ -11,7 +11,8 @@ title: 13 entrypoints
 | 模块 id | `entrypoints` |
 | Maven | `net.ornithemc.osl-gen2:entrypoints:0.6.1+mc13w16a-mc1.14.4` |
 | 端 | 双端（`environment: "*"`，三个入口点分别对应客户端/服务端） |
-| 依赖 | `ploceus.dependOslModule('entrypoints', '0.24.0')` |
+| 依赖 | `ploceus.dependOslModule('0.24.0', 'entrypoints')` |
+| 依赖的 OSL 模块 | `core`（直接声明与 `fabric.mod.json` 一致） |
 
 Fabric Loader 的 `entrypoints` 在 OSL 里被重新定义为三个固定的键：`init`、`client-init`、`server-init`。它们在 `Minecraft`/`MinecraftServer` 的 `main` 方法**最开始**被调用——此时游戏窗口、资源管理器、世界都还不存在，因此适合做注册表登记、事件监听器挂载、配置读取这类"越早越好"的工作。`LaunchEvents.PARSE_RUN_ARGS` 则在选项解析前后各插了一次，用来读取启动器传进来的自定义参数。
 

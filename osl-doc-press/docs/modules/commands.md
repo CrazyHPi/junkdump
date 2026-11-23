@@ -16,8 +16,8 @@ title: 08 commands
 | Maven | `net.ornithemc.osl-gen2:commands:0.1.0+mc14w28a-mc1.12.2` |
 | 端 | 双端（`api.client` 下的类型仅客户端存在） |
 | 版本 | `0.1.0`（1.12.2 构件为 `0.1.0+mc14w28a-mc1.12.2`） |
-| 依赖 | `ploceus.dependOslModule('commands', '0.1.0')` |
-| 传递依赖 | core, entrypoints, lifecycle-events, blockstates, blocks, items, entities, networking, text-components |
+| 依赖 | `ploceus.dependOslModule('0.24.0', 'commands')` |
+| 依赖的 OSL 模块 | 直接声明（`osl_dependencies`）：`core`, `entrypoints`, `lifecycle-events`, `blockstates`, `blocks`, `items`, `entities`, `networking`, `text-components`；`fabric.mod.json` 的 `depends` 还包含：`executors`, `registries`, `networking-impl` |
 
 1.12.2 的原版命令系统是 `CommandRegistry` + `AbstractCommand`（用 `String[] args` 手工解析），没有 `ArgumentType`、没有补全树、没有 `CommandSourceStack`。本模块把 Brigadier（`com.mojang.brigadier`）完整移植过来：用 `CommandDispatcher` 组命令树，用参数类型自动解析与补全，并把整棵命令树按玩家权限裁剪后同步给客户端。
 

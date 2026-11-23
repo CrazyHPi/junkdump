@@ -11,7 +11,8 @@ title: 04 blockstates
 | 模块 id | `blockstates` |
 | Maven | `net.ornithemc.osl-gen2:blockstates:0.3.0+mc16w39a-mc17w46a` |
 | 端 | 双端 |
-| 依赖 | `ploceus.dependOslModule('blockstates', '0.24.0')`（另需 `core`、`registries`） |
+| 依赖 | `ploceus.dependOslModule('0.24.0', 'blockstates')` |
+| 依赖的 OSL 模块 | 直接声明（`osl_dependencies`）：`core`, `registries`；`fabric.mod.json` 的 `depends` 还包含：`entrypoints`, `lifecycle-events`, `executors`, `text-components`, `networking`, `networking-impl` |
 
 模块整体用途：1.12.2 的方块状态仍以「方块 + 4 bit metadata」表达，没有属性（property）概念。本模块提供三样东西：属性类（`Property` 及其实现），可以定义有名字、有固定取值集合、能按字符串序列化的属性；通用状态容器（`State` / `StateDefinition`），把一个「所有者」的全部属性组合展开成状态图，支持 `get` / `set` / `cycle` 跳转；以及方块侧扩展接口（`BlockExtension` / `BlockStateExtension` / `BlockEntityExtension`），由 OSL 通过混入注入到原版类型上，让 `Block`、`BlockState`、`BlockEntity` 的实例可以直接按 1.13 的方法名被调用。
 

@@ -11,7 +11,8 @@ title: 06 blockentities-rendering
 | 模块 id | `blockentities-rendering` |
 | Maven | `net.ornithemc.osl-gen2:blockentities-rendering:0.1.0+mca1.0.1_01-mc1.14.4` |
 | 端 | 仅客户端 |
-| 依赖 | `ploceus.dependOslModule('blockentities-rendering', '0.24.0')`（另需 `core`、`entrypoints`） |
+| 依赖 | `ploceus.dependOslModule('0.24.0', 'blockentities-rendering')` |
+| 依赖的 OSL 模块 | `core`, `entrypoints`（直接声明与 `fabric.mod.json` 一致） |
 
 模块整体用途：1.12.2 的方块实体渲染器登记在原版 `BlockEntityRenderDispatcher` 内部的一张私有表里（方块实体类 → 渲染器实例），构造时硬编码登记全部原版渲染器，第三方方块实体没有正规的登记途径。本模块在分派器构造、原版渲染器全部登记完之后触发一个事件，把「往表里放渲染器」包装成安全的 API：你只要提供方块实体类和一个渲染器工厂，查找与插入由 OSL 完成。因为涉及渲染，模块仅客户端；专用服务端上这些类不存在，也不该被引用。
 

@@ -11,7 +11,8 @@ title: 09 config
 | 模块 id | `config` |
 | Maven | `net.ornithemc.osl-gen2:config:0.6.3+mc15w40a-mc1.12.2` |
 | 端 | 双端 |
-| 依赖 | `ploceus.dependOslModule('config', '0.24.0')` |
+| 依赖 | `ploceus.dependOslModule('0.24.0', 'config')` |
+| 依赖的 OSL 模块 | `core`, `entrypoints`, `lifecycle-events`（直接声明与 `fabric.mod.json` 一致） |
 | 适用版本 | 本仓库 1.12.2 子工程（`config-mc15w40a-mc1.12.2`，覆盖 15w40a ~ 1.12.2） |
 | 前置模块 | `osl-core`、`osl-entrypoints`、`osl-lifecycle-events`（由 OSL 自带入口点自动初始化） |
 

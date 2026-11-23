@@ -16,7 +16,8 @@ title: 21 resource-loader
 | Maven | `net.ornithemc.osl-gen2:resource-loader:0.10.0+mc1.8.2-pre5-mc1.12.2` |
 | 版本 | `0.10.0+mc1.8.2-pre5-mc1.12.2`（1.12.2 命中该子工程） |
 | 端 | **1.12.2 上仅客户端**。子工程 `fabric.mod.json` 的 `environment` 为 `client`；API 里有服务端类与事件，但 1.12.2 没有服务端接线（见下） |
-| 依赖 | `ploceus.dependOslModule('resource-loader', '0.24.0')`；传递依赖 `core`、`lifecycle-events`、`executors`、`crash-reports`、`text-components` |
+| 依赖 | `ploceus.dependOslModule('0.24.0', 'resource-loader')` |
+| 依赖的 OSL 模块 | 直接声明（`osl_dependencies`）：`core`, `lifecycle-events`, `executors`, `crash-reports`, `text-components`；`fabric.mod.json` 的 `depends` 还包含：`entrypoints` |
 
 模块做了三件事：
 

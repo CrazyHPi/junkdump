@@ -11,8 +11,8 @@ title: 15 items
 | 模块 id | `items` |
 | Maven | `net.ornithemc.osl-gen2:items:0.3.2+mc14w26a-mc17w46a` |
 | 端 | 双端 |
-| 依赖 | `ploceus.dependOslModule('items', '0.24.0')` |
-| 依赖的 OSL 模块 | `core`, `entrypoints`, `registries`, `blocks` |
+| 依赖 | `ploceus.dependOslModule('0.24.0', 'items')` |
+| 依赖的 OSL 模块 | 直接声明（`osl_dependencies`）：`core`, `entrypoints`, `registries`, `blocks`；`fabric.mod.json` 的 `depends` 还包含：`blockstates`, `lifecycle-events`, `executors`, `text-components`, `networking`, `networking-impl` |
 
 原版 1.12.2 的物品注册表（`Item.REGISTRY`）只在 `Item.init` 内部开放，而且"方块对应的物品"还有一张单独的 `block → item` 表要维护，很容易漏。本模块把注册表包装成 OSL 的 `Registry<Item>`，在原版物品注册完成后抛出 `ItemEvents.REGISTER_ITEMS`，并提供几个便利重载把 `BlockItem` 和那张表一起处理好。物品注册表也已登记进 ID 同步（含统计数组与客户端模型/颜色缓存），数字 ID 会自动对齐。
 
