@@ -44,30 +44,30 @@ button:focus-visible,a:focus-visible,[tabindex]:focus-visible{outline:2px solid 
 
 /* ---------- instrument header ---------- */
 .hdr{
-  height:72px;max-width:1440px;margin:0 auto;padding:0 32px;
-  display:flex;align-items:center;justify-content:space-between;gap:24px;
+  min-height:72px;max-width:1440px;margin:0 auto;padding:8px 32px;
+  display:flex;align-items:center;justify-content:space-between;gap:8px 24px;flex-wrap:wrap;
 }
-.hdr-text{display:flex;flex-direction:column;gap:4px;position:relative;padding-bottom:8px}
+.hdr-text{display:flex;flex-direction:column;gap:4px;position:relative;padding-bottom:8px;flex:0 0 auto}
 .hdr-text h1{font-size:28px;font-weight:700;line-height:1.15;letter-spacing:0}
 .hdr-text::after{
   content:"";position:absolute;left:0;right:0;bottom:0;height:2px;
   background:linear-gradient(90deg,transparent 0 35%,var(--amber) 35% 100%);
 }
-.hdr-right{display:flex;align-items:center;gap:16px;position:relative}
+.hdr-right{display:flex;align-items:center;gap:16px;position:relative;flex-wrap:wrap;justify-content:flex-end}
 .status{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;color:var(--ink-light)}
 .status .dot{width:8px;height:8px;background:var(--rule-soft);flex:none}
 .status[data-state="running"] .dot{background:var(--amber)}
 .status[data-state="done"] .dot{background:var(--green)}
 .diff-row{display:flex;align-items:center;gap:6px;position:relative}
 .diff-label{margin-right:4px}
-.diff-opt{
-  font-family:"Barlow Condensed",system-ui,sans-serif;font-size:12px;font-weight:700;
-  letter-spacing:.04em;color:var(--ink-muted);padding:5px 8px;
+.diff-opt,.mode-opt{
+  font-family:"Barlow Condensed","Noto Sans SC",system-ui,sans-serif;font-size:12px;font-weight:700;
+  letter-spacing:.04em;color:var(--ink-muted);padding:5px 8px;min-width:44px;
   border:1px solid var(--rule);border-radius:3px;background:transparent;
   transition:color .12s linear,border-color .12s linear,background-color .12s linear;
 }
-.diff-opt:hover{color:var(--ink-light);border-color:var(--rule-soft)}
-.diff-opt[aria-pressed="true"]{color:var(--ink);background:var(--board-active);border-color:var(--amber)}
+.diff-opt:hover,.mode-opt:hover{color:var(--ink-light);border-color:var(--rule-soft)}
+.diff-opt[aria-pressed="true"],.mode-opt[aria-pressed="true"]{color:var(--ink);background:var(--board-active);border-color:var(--amber)}
 .hdr-tools{display:flex;gap:4px}
 .icon-btn{
   width:32px;height:32px;display:grid;place-items:center;border:1px solid transparent;
@@ -290,13 +290,13 @@ button:focus-visible,a:focus-visible,[tabindex]:focus-visible{outline:2px solid 
 /* ---------- responsive ---------- */
 @media (max-width:1024px){
   .shell{padding:16px 24px 32px}
-  .hdr{padding:0 24px}
+  .hdr{padding:8px 24px}
   .instrument{grid-template-columns:minmax(0,1fr) 1px minmax(220px,300px);column-gap:24px}
   .stage-board{--bs:min(60vw, calc(100vh - 310px), calc(100dvh - 310px), 100%)}
   .stat .k{font-size:11px}
 }
 @media (max-width:700px){
-  .hdr{padding:0 16px}
+  .hdr{padding:8px 16px}
   .hdr-text::after{background:linear-gradient(90deg,var(--amber) 0 60%,transparent 60% 100%)}
   .shell{padding:12px 16px 32px;min-height:auto}
   .instrument{grid-template-columns:minmax(0,1fr);grid-template-rows:auto 1px auto auto}
@@ -312,7 +312,8 @@ button:focus-visible,a:focus-visible,[tabindex]:focus-visible{outline:2px solid 
   .stats{grid-template-columns:repeat(3,1fr)}
 }
 @media (max-width:480px){
-  .hdr{height:60px}
+  .hdr{min-height:60px}
+  .diff-label{display:none}
   .hdr-text h1{font-size:24px}
   .stage-board{--bs:min(calc(100vw - 32px), 100%)}
   .readout .v{font-size:26px}
@@ -350,6 +351,11 @@ button:focus-visible,a:focus-visible,[tabindex]:focus-visible{outline:2px solid 
       <button type="button" class="diff-opt" data-size="6" aria-pressed="false">6×6</button>
       <button type="button" class="diff-opt" data-size="7" aria-pressed="false">7×7</button>
     </div>
+    <div class="diff-row" role="group" aria-label="配色">
+      <span class="diff-label accent">配色</span>
+      <button type="button" class="mode-opt" data-mode="mono" aria-pressed="true">单色</button>
+      <button type="button" class="mode-opt" data-mode="multi" aria-pressed="false">多色</button>
+    </div>
     <div class="hdr-tools">
       <button class="icon-btn" id="btnKeys" data-tip="显示键盘操作" aria-label="显示键盘操作" aria-expanded="false">
         <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square">
@@ -367,6 +373,7 @@ button:focus-visible,a:focus-visible,[tabindex]:focus-visible{outline:2px solid 
       <h2>键盘操作</h2>
       <dl>
         <dt>1–25</dt><dd>按顺序选择对应数字，支持两位数连击（如 1 然后 5 选择 15）</dd>
+        <dt>C</dt><dd>切换单色 / 多色配色</dd>
         <dt>Space</dt><dd>焦点不在按钮上时，开始或重新开始训练</dd>
         <dt>Enter</dt><dd>确认当前聚焦的格子</dd>
         <dt>Tab</dt><dd>在按钮、图标与格子之间移动焦点</dd>
@@ -376,6 +383,7 @@ button:focus-visible,a:focus-visible,[tabindex]:focus-visible{outline:2px solid 
       <h2>计时规则</h2>
       <p>计时从点击第一个正确数字开始，完成 25 个数字后自动停止。</p>
       <p>点错不扣时间，只记录一次失误，目标数字保持不变。</p>
+      <p>配色可切换单色 / 多色。多色时每个数字随机取一种墨色，与顺序无关，只作为视觉干扰。</p>
       <p>4×4 至 7×7 各自独立记录：次数、个人最佳与最近 10 次成绩互不影响。</p>
       <p>每条记录含完成日期时间、第几次训练与准确率，仅保存在本机浏览器中。</p>
     </div>
@@ -488,6 +496,8 @@ button:focus-visible,a:focus-visible,[tabindex]:focus-visible{outline:2px solid 
   var reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   var STORE = "schulte-grid-v2";
   var OLD_STORE = "schulte-5x5-v1";
+  /* 多色模式：每个数字从这几种墨色里随机取一种，颜色与顺序无关 */
+  var PALETTE = ["#111315","#1C6B49","#AE3121","#C0562A","#1C5AA0"];
 
   var grid=$("grid"), board=$("board"), plate=$("plate"), plateTitle=$("plateTitle"),
       plateSub=$("plateSub"), plateFlag=$("plateFlag"), targetVal=$("targetVal"),
@@ -514,6 +524,8 @@ button:focus-visible,a:focus-visible,[tabindex]:focus-visible{outline:2px solid 
     history:[],
     best:null,
     bkey:"5",
+    mode:"mono",
+    inks:[],
     data:{}
   };
 
@@ -567,6 +579,7 @@ button:focus-visible,a:focus-visible,[tabindex]:focus-visible{outline:2px solid 
         var d = JSON.parse(raw);
         if(d && d.data && typeof d.data === "object") S.data = d.data;
         if(typeof d.size === "number") S.size = Math.max(4, Math.min(7, parseInt(d.size,10) || 5));
+        if(d.mode === "multi" || d.mode === "mono") S.mode = d.mode;
       } else {
         migrate();
       }
@@ -586,7 +599,7 @@ button:focus-visible,a:focus-visible,[tabindex]:focus-visible{outline:2px solid 
   function save(){
     try{
       syncBucket();
-      localStorage.setItem(STORE, JSON.stringify({v:2, size:S.size, data:S.data}));
+      localStorage.setItem(STORE, JSON.stringify({v:2, size:S.size, mode:S.mode, data:S.data}));
     }catch(e){}
   }
 
@@ -643,6 +656,38 @@ button:focus-visible,a:focus-visible,[tabindex]:focus-visible{outline:2px solid 
     return a;
   }
 
+  /* 每格一种颜色：先按调色板均分，再打乱，保证整盘颜色分布均匀 */
+  function colorBag(n){
+    var out = [], i, j, t, p = PALETTE.length;
+    for(i=0;i<n;i++) out.push(PALETTE[i%p]);
+    for(i=n-1;i>0;i--){
+      j = Math.floor(Math.random()*(i+1));
+      t = out[i]; out[i] = out[j]; out[j] = t;
+    }
+    return out;
+  }
+  /* 颜色只改文字色，格子底色、边框、交互反馈都不变 */
+  function paintInk(){
+    var multi = (S.mode === "multi");
+    for(var i=0;i<S.tiles.length;i++){
+      S.tiles[i].style.color = multi ? (S.inks[i] || "") : "";
+    }
+  }
+  function applyMode(){
+    Array.prototype.forEach.call(document.querySelectorAll(".mode-opt"), function(b){
+      b.setAttribute("aria-pressed", String(b.dataset.mode === S.mode));
+    });
+    paintInk();
+  }
+  function setMode(m){
+    m = (m === "multi") ? "multi" : "mono";
+    if(m === S.mode) return;
+    S.mode = m;
+    applyMode();
+    save();
+    say(m === "multi" ? "多色模式：颜色与点击顺序无关" : "单色模式");
+  }
+
   function buildTiles(animate){
     grid.innerHTML = "";
     S.tiles = [];
@@ -664,6 +709,8 @@ button:focus-visible,a:focus-visible,[tabindex]:focus-visible{outline:2px solid 
       grid.appendChild(wrap);
       S.tiles.push(b);
     }
+    S.inks = colorBag(S.tiles.length);
+    paintInk();
   }
 
   function levelOf(i){
@@ -921,6 +968,12 @@ button:focus-visible,a:focus-visible,[tabindex]:focus-visible{outline:2px solid 
       return;
     }
 
+    if((e.key === "c" || e.key === "C") && !inControl && !isTile){
+      e.preventDefault();
+      setMode(S.mode === "multi" ? "mono" : "multi");
+      return;
+    }
+
     if(e.code === "Space" && !inControl && !isTile){
       e.preventDefault();
       if(S.phase === "running") return;
@@ -956,6 +1009,9 @@ button:focus-visible,a:focus-visible,[tabindex]:focus-visible{outline:2px solid 
       setSize(parseInt(b.dataset.size,10));
     });
   });
+  Array.prototype.forEach.call(document.querySelectorAll(".mode-opt"), function(b){
+    b.addEventListener("click", function(){ setMode(b.dataset.mode); });
+  });
 
   histToggle.addEventListener("click", function(){
     var open = histList.hidden;
@@ -974,6 +1030,7 @@ button:focus-visible,a:focus-visible,[tabindex]:focus-visible{outline:2px solid 
 
   load();
   applySize();
+  applyMode();
   emptyBoard();
   updateStats();
   drawRecord();
