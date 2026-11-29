@@ -1,26 +1,50 @@
 // ==UserScript==
 // @name         Bilibili - 未登录自由看
 // @namespace    https://bilibili.com/
-// @version      4.0.0-alpha.26
-// @description  🎬 B站未登录自由看 | 协议级 + 客户端双兼容解锁：伪造 DedeUserID · 清空 __playinfo__ SSR · WBI 重签 playurl（try_look=1/qn=80）直出 1080P · SPA 切视频 state 对齐后重签 · 安全改写 player/wbi/v2 登录态；客户端自动试用画质 + 拦截画质劫持 | 拦 rcmd / 清 buvid3 防登录弹窗 · 屏蔽自动暂停 · 只读评论（仅替换评论容器，保护顶栏）· 原生控制栏倍速 · 全屏前进/后退 · 长按前进临时倍速 · 直播分区兜底 · 面板切换 1080/720/480/360P · 无远程样式依赖
+// @version      5.0.0-alpha.5
+// @description  B站观看增强：高清画质、完整只读评论、倍速、前进后退、防自动暂停和直播分区连续加载。
 // @license      GPL-3.0
 // @author       zhikanyeye
+// @match        https://www.bilibili.com/
+// @match        https://www.bilibili.com/zh-Hans
+// @match        https://www.bilibili.com/zh-Hans/
+// @match        https://bilibili.com/
+// @match        https://bilibili.com/zh-Hans
+// @match        https://bilibili.com/zh-Hans/
 // @match        https://www.bilibili.com/video/*
+// @match        https://www.bilibili.com/zh-Hans/video/*
+// @match        https://bilibili.com/video/*
+// @match        https://bilibili.com/zh-Hans/video/*
+// @match        https://www.bilibili.com/bangumi/play/*
+// @match        https://www.bilibili.com/zh-Hans/bangumi/play/*
+// @match        https://bilibili.com/bangumi/play/*
+// @match        https://bilibili.com/zh-Hans/bangumi/play/*
 // @match        https://www.bilibili.com/list/*
-// @match        https://www.bilibili.com/festival/*
+// @match        https://www.bilibili.com/zh-Hans/list/*
+// @match        https://bilibili.com/list/*
+// @match        https://bilibili.com/zh-Hans/list/*
+// @match        https://www.bilibili.com/festival*
+// @match        https://www.bilibili.com/zh-Hans/festival*
+// @match        https://bilibili.com/festival*
+// @match        https://bilibili.com/zh-Hans/festival*
 // @match        https://www.bilibili.com/opus/*
+// @match        https://www.bilibili.com/zh-Hans/opus/*
 // @match        https://www.bilibili.com/read/cv*
+// @match        https://www.bilibili.com/zh-Hans/read/cv*
+// @match        https://bilibili.com/read/cv*
+// @match        https://bilibili.com/zh-Hans/read/cv*
 // @match        https://t.bilibili.com/*
 // @match        https://space.bilibili.com/*
 // @match        https://live.bilibili.com/*
-// @icon         https://www.bilibili.com/favicon.ico
-// @require      https://cdnjs.cloudflare.com/ajax/libs/spark-md5/3.0.2/spark-md5.min.js
+// @icon         https://www.bilibili.com/zh-Hans/favicon.ico
 // @grant        unsafeWindow
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        GM_addStyle
 // @grant        GM_registerMenuCommand
+// @grant        GM_unregisterMenuCommand
 // @run-at       document-start
+// @noframes
 // ==/UserScript==
 
 (async function () {
@@ -38,9 +62,7 @@
     TOAST_CHECK_INTERVAL: 100,
     CLICK_TIMEOUT: 800,
     AUTO_RESUME_INTERVAL: 1200,
-    TRIAL_TIMEOUT: 3e8,
-    // 兜底拔高配置（fallback 内使用）
-    RE_UNLOCK_DELAY: 5000,
+    // 协议模式掉档检查间隔
     RE_UNLOCK_INTERVAL: 3000
   };
 
@@ -51,6 +73,7 @@
     enableReplyPagination: GM_getValue('enableReplyPagination', false),
     enableLiveAreaUnlock: GM_getValue('enableLiveAreaUnlock', true),
     enableProtocolUnlock: GM_getValue('enableProtocolUnlock', true),  // false 时回退旧客户端架构
+    enableTrial1080p: GM_getValue('enableTrial1080p', true),
     playbackRate: Number(GM_getValue('playbackRate', 1)) || 1,
     customPlaybackRate: Number(GM_getValue('customPlaybackRate', 1.5)) || 1.5,
     enablePlaybackRateControl: GM_getValue('enablePlaybackRateControl', true),
@@ -59,16 +82,52 @@
     holdPlaybackRate: Math.max(1, Math.min(16, Number(GM_getValue('holdPlaybackRate', 2)) || 2))
   };
 
+  let trial1080pMenuId = null;
+  let trial1080pMenuRegistered = false;
+  function registerTrial1080pMenu() {
+    try {
+      const canUnregister = typeof GM_unregisterMenuCommand === 'function';
+      if (trial1080pMenuRegistered && (!canUnregister || trial1080pMenuId == null)) return;
+      if (trial1080pMenuRegistered && canUnregister) {
+        GM_unregisterMenuCommand(trial1080pMenuId);
+      }
+      trial1080pMenuId = GM_registerMenuCommand(
+        `试用模式画质守护：${options.enableTrial1080p ? '开（点击关闭）' : '关（点击开启）'}`,
+        () => {
+          options.enableTrial1080p = !options.enableTrial1080p;
+          GM_setValue('enableTrial1080p', options.enableTrial1080p);
+          registerTrial1080pMenu();
+          console.info(`[Bilibili脚本] 试用模式画质守护已${options.enableTrial1080p ? '开启' : '关闭'}；播放器截流模式不受影响`);
+        }
+      );
+      trial1080pMenuRegistered = true;
+    } catch (e) {
+      console.warn('[Bilibili脚本] 注册试用1080P菜单失败:', e);
+    }
+  }
+  registerTrial1080pMenu();
+
+  // 菜单需在其他模块之前注册，避免页面初始化异常或登录分支影响设置入口。
+  installSettingsPanel();
+
   const PAGE_RE = {
-    video: /^https:\/\/www\.bilibili\.com\/video\//,
+    video: /^https:\/\/(?:www\.)?bilibili\.com\/(?:zh-Hans\/)?video\//,
+    bangumi: /^https:\/\/(?:www\.)?bilibili\.com\/(?:zh-Hans\/)?bangumi\/play\//,
     dynamic: /^https:\/\/t\.bilibili\.com\/\d+/,
-    opus: /^https:\/\/www\.bilibili\.com\/opus\/\d+/,
+    opus: /^https:\/\/(?:www\.)?bilibili\.com\/(?:zh-Hans\/)?opus\/\d+/,
     space: /^https:\/\/space\.bilibili\.com\/\d+/,
-    article: /^https:\/\/www\.bilibili\.com\/read\/cv\d+/,
-    festival: /^https:\/\/www\.bilibili\.com\/festival\//,
-    list: /^https:\/\/www\.bilibili\.com\/list\//,
+    article: /^https:\/\/(?:www\.)?bilibili\.com\/(?:zh-Hans\/)?read\/cv\d+/,
+    festival: /^https:\/\/(?:www\.)?bilibili\.com\/(?:zh-Hans\/)?festival(?:\/|\?|$)/,
+    list: /^https:\/\/(?:www\.)?bilibili\.com\/(?:zh-Hans\/)?list\//,
     live: /^https:\/\/live\.bilibili\.com\//
   };
+
+  function isPlaybackPage() {
+    return PAGE_RE.video.test(location.href)
+      || PAGE_RE.bangumi.test(location.href)
+      || PAGE_RE.festival.test(location.href)
+      || PAGE_RE.list.test(location.href);
+  }
 
   /* ========== 工具函数 ========== */
   function waitForElement(selector, timeout = 10000) {
@@ -101,6 +160,24 @@
   // 延迟函数
   function sleep(ms) {
     return new Promise(resolve => setTimeout(resolve, ms));
+  }
+
+  function addStyle(css) {
+    try {
+      const style = GM_addStyle(css);
+      if (style) return;
+    } catch (error) {
+      console.warn('[Bilibili脚本] 注入样式失败，等待页面就绪后重试:', error);
+    }
+    const mount = () => {
+      const root = document.head || document.documentElement;
+      if (!root) return;
+      const style = document.createElement('style');
+      style.textContent = css;
+      root.appendChild(style);
+    };
+    if (document.head || document.documentElement) mount();
+    else document.addEventListener('DOMContentLoaded', mount, { once: true });
   }
 
   function isBilibiliLoggedIn() {
@@ -277,7 +354,7 @@
   // 同步 localStorage 默认画质，避免 SPA 切片后按 16/360 初始化
   function patchPlayerProfileQuality() {
     try {
-      const qn = getTargetQn();
+      const qn = getEffectiveTargetQn();
       const key = 'bpx_player_profile';
       let profile = {};
       try { profile = JSON.parse(localStorage.getItem(key) || '{}') || {}; } catch (e) { profile = {}; }
@@ -293,8 +370,7 @@
   // 强制切到目标画质（协议级也走，避免卡在 480/360）
   function forcePlayerTargetQuality(reason = 'protocol') {
     try {
-      const map = { 1080: 80, 720: 64, 480: 32, 360: 16 };
-      const target = map[options.preferQuality] || 80;
+      const target = getEffectiveTargetQn();
       const player = unsafeWindow.player;
       if (!player) return false;
 
@@ -304,7 +380,7 @@
       }
 
       if (typeof player.requestQuality === 'function') {
-        const supported = player.getSupportedQualityList?.();
+        const supported = getSupportedQualityValues(player);
         let qn = target;
         if (Array.isArray(supported) && supported.length) {
           if (supported.includes(target)) qn = target;
@@ -334,6 +410,47 @@
     } catch (e) {
       return false;
     }
+  }
+
+  function getSupportedQualityValues(player) {
+    try {
+      const supported = player?.getSupportedQualityList?.();
+      if (!Array.isArray(supported)) return [];
+      return supported.map(item => Number(item && typeof item === 'object'
+        ? (item.quality ?? item.qn ?? item.value) : item)).filter(value => Number.isFinite(value) && value > 0);
+    } catch (e) { return []; }
+  }
+
+  function getCurrentPlayerQuality(player) {
+    for (const method of ['getQuality', 'getCurrentQuality']) {
+      try {
+        const current = player?.[method]?.();
+        const value = current && typeof current === 'object'
+          ? (current.nowQ ?? current.quality ?? current.qn) : current;
+        const quality = Number(value);
+        if (Number.isFinite(quality) && quality > 0) return quality;
+      } catch (e) {}
+    }
+    return null;
+  }
+
+  function getKnownQualityState(player = unsafeWindow.player) {
+    const current = getCurrentPlayerQuality(player);
+    if (current != null) return current >= getEffectiveTargetQn() ? 'high' : 'low';
+    try {
+      const label = document.querySelector('.bpx-player-ctrl-quality-result, .bpx-player-ctrl-quality-name')?.textContent?.trim();
+      if (!label || /自动/.test(label)) return 'unknown';
+      if (/4K|8K|杜比|Dolby|HDR|超高清/i.test(label)) return 'high';
+      const height = label.match(/\b(360|480|720|1080|1440|2160|4320)\s*[pP]\b/);
+      if (height) return Number(height[1]) >= Number(options.preferQuality) ? 'high' : 'low';
+      return 'unknown';
+    } catch (e) {
+      return 'unknown';
+    }
+  }
+
+  function canForceTrialQuality(enabled, qualityState, lastActionAt = 0, now = Date.now()) {
+    return Boolean(enabled) && qualityState === 'low' && now - lastActionAt >= 5000;
   }
 
   function scheduleForceQuality(times = 12, gap = 500) {
@@ -412,6 +529,7 @@
       const res = await nativePageFetch(rawUrl, { credentials: 'include', method: 'GET' });
       let json = await parseFetchResponseJson(res);
       if (generation !== _videoGeneration) return false;
+      recordVideoMaxQn(json, `${bvid || aid}_${cid}`);
 
       if (isTrialOnlyPlayurl(json)) {
         const params2 = { ...params };
@@ -447,7 +565,7 @@
       if (!json || json.code !== 0) return;
       const player = unsafeWindow.player;
       if (!player) return;
-      const target = getTargetQn();
+      const target = getEffectiveTargetQn();
       const payload = json.data || json;
 
       // 常见内部入口：updatePlayurl / setPlayurl / reloadMedia
@@ -508,6 +626,7 @@
     const generation = ++_videoGeneration;
     _playinfoCache = null;
     _playinfoKey = '';
+    resetVideoMaxQn();
     ensureFakeLoginCookie();
     patchPlayerProfileQuality();
     try {
@@ -597,7 +716,7 @@
     // pathname / aid / cid 轮询（推荐栏点视频有时不触发完整 history 语义）
     setInterval(() => {
       try {
-        if (!PAGE_RE.video.test(location.href) && !PAGE_RE.festival.test(location.href) && !PAGE_RE.list.test(location.href)) return;
+        if (!isPlaybackPage()) return;
         triggerSwitch('poll-watch');
       } catch (e) {}
     }, 400);
@@ -606,7 +725,8 @@
   // 协议级开启时也装：试用按钮点击 + 画质掉落监听 + SPA 切视频检测
   function installAlwaysQualityGuard() {
     if (isBilibiliLoggedIn()) return;
-    if (!PAGE_RE.video.test(location.href) && !PAGE_RE.festival.test(location.href) && !PAGE_RE.list.test(location.href)) return;
+    if (!isPlaybackPage()) return;
+    if (!options.enableProtocolUnlock) return;
 
     let dropStarted = false;
     let lastRefetchAt = 0;
@@ -615,10 +735,10 @@
       dropStarted = true;
       setInterval(() => {
         try {
-          const target = getTargetQn();
+          const target = getEffectiveTargetQn();
           const player = unsafeWindow.player;
-          const cur = player?.getCurrentQuality?.();
-          const supported = player?.getSupportedQualityList?.();
+          const cur = getCurrentPlayerQuality(player);
+          const supported = getSupportedQualityValues(player);
           if (cur == null) return;
 
           // 菜单已有 1080 但当前仍是 360：说明流未真正切档
@@ -638,23 +758,29 @@
     };
 
     const observeTrialButton = () => {
-      const observer = new MutationObserver(() => {
+      const checkTrialButton = () => {
         const btn = document.querySelector('.bpx-player-toast-confirm-login');
         if (!btn || btn.dataset.bfqClicked) return;
         btn.dataset.bfqClicked = '1';
         setTimeout(() => {
+          if (!btn.isConnected) return;
           try { btn.click(); } catch (e) {}
           scheduleForceQuality(10, 600);
           startDropWatcher();
           setTimeout(() => delete btn.dataset.bfqClicked, 2000);
         }, CONFIG.BUTTON_CLICK_DELAY);
-      });
+      };
+      const observer = new MutationObserver(checkTrialButton);
       const root = document.body || document.documentElement;
       if (root) observer.observe(root, { childList: true, subtree: true });
+      checkTrialButton();
+      setInterval(checkTrialButton, 1500);
     };
 
-    if (document.body) observeTrialButton();
-    else document.addEventListener('DOMContentLoaded', observeTrialButton, { once: true });
+    if (options.enableProtocolUnlock) {
+      if (document.body) observeTrialButton();
+      else document.addEventListener('DOMContentLoaded', observeTrialButton, { once: true });
+    }
 
     // 播放器就绪后立即拔高 + 掉落监听
     const waitPlayer = setInterval(() => {
@@ -678,7 +804,7 @@
           scheduleForceQuality(6, 400);
           if (options.enableProtocolUnlock) {
             const cur = unsafeWindow.player?.getCurrentQuality?.();
-            if (cur != null && cur < getTargetQn() && Date.now() - lastRefetchAt > 3000) {
+            if (cur != null && cur < getEffectiveTargetQn() && Date.now() - lastRefetchAt > 3000) {
               lastRefetchAt = Date.now();
               proactiveRefetchPlayurl('media-event');
             }
@@ -760,8 +886,98 @@
       const value = p[key].toString().replace(/[!'()*]/g, '');
       return `${encodeURIComponent(key)}=${encodeURIComponent(value)}`;
     }).join('&');
-    const wbiSign = SparkMD5.hash(query + mixinKey);
+    const wbiSign = md5(query + mixinKey);
     return query + '&w_rid=' + wbiSign;
+  }
+
+  // 内置 MD5，避免依赖外部 @require 在网络受限或被拦截时导致整个脚本不执行。
+  function md5(input) {
+    const bytes = new TextEncoder().encode(String(input));
+    const wordCount = (((bytes.length + 8) >> 6) + 1) * 16;
+    const words = new Uint32Array(wordCount);
+    for (let i = 0; i < bytes.length; i++) words[i >> 2] |= bytes[i] << ((i & 3) * 8);
+    words[bytes.length >> 2] |= 0x80 << ((bytes.length & 3) * 8);
+    words[wordCount - 2] = (bytes.length * 8) >>> 0;
+    words[wordCount - 1] = Math.floor(bytes.length / 0x20000000) >>> 0;
+
+    let a = 0x67452301; let b = 0xefcdab89; let c = 0x98badcfe; let d = 0x10325476;
+    const rol = (x, n) => (x << n) | (x >>> (32 - n));
+    const add = (x, y) => (x + y) >>> 0;
+    const ff = (x, y, z) => (x & y) | (~x & z);
+    const gg = (x, y, z) => (x & z) | (y & ~z);
+    const hh = (x, y, z) => x ^ y ^ z;
+    const ii = (x, y, z) => y ^ (x | ~z);
+    const step = (fn, aa, bb, cc, dd, x, s, t) => add(rol(add(add(aa, fn(bb, cc, dd)), add(x, t)), s), bb);
+
+    for (let offset = 0; offset < wordCount; offset += 16) {
+      const oa = a; const ob = b; const oc = c; const od = d;
+      a = step(ff, a, b, c, d, words[offset], 7, 0xd76aa478);
+      d = step(ff, d, a, b, c, words[offset + 1], 12, 0xe8c7b756);
+      c = step(ff, c, d, a, b, words[offset + 2], 17, 0x242070db);
+      b = step(ff, b, c, d, a, words[offset + 3], 22, 0xc1bdceee);
+      a = step(ff, a, b, c, d, words[offset + 4], 7, 0xf57c0faf);
+      d = step(ff, d, a, b, c, words[offset + 5], 12, 0x4787c62a);
+      c = step(ff, c, d, a, b, words[offset + 6], 17, 0xa8304613);
+      b = step(ff, b, c, d, a, words[offset + 7], 22, 0xfd469501);
+      a = step(ff, a, b, c, d, words[offset + 8], 7, 0x698098d8);
+      d = step(ff, d, a, b, c, words[offset + 9], 12, 0x8b44f7af);
+      c = step(ff, c, d, a, b, words[offset + 10], 17, 0xffff5bb1);
+      b = step(ff, b, c, d, a, words[offset + 11], 22, 0x895cd7be);
+      a = step(ff, a, b, c, d, words[offset + 12], 7, 0x6b901122);
+      d = step(ff, d, a, b, c, words[offset + 13], 12, 0xfd987193);
+      c = step(ff, c, d, a, b, words[offset + 14], 17, 0xa679438e);
+      b = step(ff, b, c, d, a, words[offset + 15], 22, 0x49b40821);
+      a = step(gg, a, b, c, d, words[offset + 1], 5, 0xf61e2562);
+      d = step(gg, d, a, b, c, words[offset + 6], 9, 0xc040b340);
+      c = step(gg, c, d, a, b, words[offset + 11], 14, 0x265e5a51);
+      b = step(gg, b, c, d, a, words[offset], 20, 0xe9b6c7aa);
+      a = step(gg, a, b, c, d, words[offset + 5], 5, 0xd62f105d);
+      d = step(gg, d, a, b, c, words[offset + 10], 9, 0x02441453);
+      c = step(gg, c, d, a, b, words[offset + 15], 14, 0xd8a1e681);
+      b = step(gg, b, c, d, a, words[offset + 4], 20, 0xe7d3fbc8);
+      a = step(gg, a, b, c, d, words[offset + 9], 5, 0x21e1cde6);
+      d = step(gg, d, a, b, c, words[offset + 14], 9, 0xc33707d6);
+      c = step(gg, c, d, a, b, words[offset + 3], 14, 0xf4d50d87);
+      b = step(gg, b, c, d, a, words[offset + 8], 20, 0x455a14ed);
+      a = step(gg, a, b, c, d, words[offset + 13], 5, 0xa9e3e905);
+      d = step(gg, d, a, b, c, words[offset + 2], 9, 0xfcefa3f8);
+      c = step(gg, c, d, a, b, words[offset + 7], 14, 0x676f02d9);
+      b = step(gg, b, c, d, a, words[offset + 12], 20, 0x8d2a4c8a);
+      a = step(hh, a, b, c, d, words[offset + 5], 4, 0xfffa3942);
+      d = step(hh, d, a, b, c, words[offset + 8], 11, 0x8771f681);
+      c = step(hh, c, d, a, b, words[offset + 11], 16, 0x6d9d6122);
+      b = step(hh, b, c, d, a, words[offset + 14], 23, 0xfde5380c);
+      a = step(hh, a, b, c, d, words[offset + 1], 4, 0xa4beea44);
+      d = step(hh, d, a, b, c, words[offset + 4], 11, 0x4bdecfa9);
+      c = step(hh, c, d, a, b, words[offset + 7], 16, 0xf6bb4b60);
+      b = step(hh, b, c, d, a, words[offset + 10], 23, 0xbebfbc70);
+      a = step(hh, a, b, c, d, words[offset + 13], 4, 0x289b7ec6);
+      d = step(hh, d, a, b, c, words[offset], 11, 0xeaa127fa);
+      c = step(hh, c, d, a, b, words[offset + 3], 16, 0xd4ef3085);
+      b = step(hh, b, c, d, a, words[offset + 6], 23, 0x04881d05);
+      a = step(hh, a, b, c, d, words[offset + 9], 4, 0xd9d4d039);
+      d = step(hh, d, a, b, c, words[offset + 12], 11, 0xe6db99e5);
+      c = step(hh, c, d, a, b, words[offset + 15], 16, 0x1fa27cf8);
+      b = step(hh, b, c, d, a, words[offset + 2], 23, 0xc4ac5665);
+      a = step(ii, a, b, c, d, words[offset], 6, 0xf4292244);
+      d = step(ii, d, a, b, c, words[offset + 7], 10, 0x432aff97);
+      c = step(ii, c, d, a, b, words[offset + 14], 15, 0xab9423a7);
+      b = step(ii, b, c, d, a, words[offset + 5], 21, 0xfc93a039);
+      a = step(ii, a, b, c, d, words[offset + 12], 6, 0x655b59c3);
+      d = step(ii, d, a, b, c, words[offset + 3], 10, 0x8f0ccc92);
+      c = step(ii, c, d, a, b, words[offset + 10], 15, 0xffeff47d);
+      b = step(ii, b, c, d, a, words[offset + 1], 21, 0x85845dd1);
+      a = step(ii, a, b, c, d, words[offset + 8], 6, 0x6fa87e4f);
+      d = step(ii, d, a, b, c, words[offset + 15], 10, 0xfe2ce6e0);
+      c = step(ii, c, d, a, b, words[offset + 6], 15, 0xa3014314);
+      b = step(ii, b, c, d, a, words[offset + 13], 21, 0x4e0811a1);
+      a = step(ii, a, b, c, d, words[offset + 4], 6, 0xf7537e82);
+      d = step(ii, d, a, b, c, words[offset + 11], 10, 0xbd3af235);
+      c = step(ii, c, d, a, b, words[offset + 2], 15, 0x2ad7d2bb);
+      b = step(ii, b, c, d, a, words[offset + 9], 21, 0xeb86d391);
+      a = add(a, oa); b = add(b, ob); c = add(c, oc); d = add(d, od);
+    }
+    return [a, b, c, d].map(value => Array.from({ length: 4 }, (_, i) => ((value >>> (i * 8)) & 255).toString(16).padStart(2, '0')).join('')).join('');
   }
 
   function b2a(bvid) {
@@ -779,7 +995,7 @@
   }
 
   function isVideoCommentPage() {
-    return PAGE_RE.video.test(location.href) || PAGE_RE.list.test(location.href) || PAGE_RE.festival.test(location.href);
+    return isPlaybackPage();
   }
 
   function isCommentDetailPage() {
@@ -796,18 +1012,63 @@
     return match ? match[1] : '';
   }
 
+  const dynamicTargetCache = new Map();
+
+  function getDynamicTargetFromPageState() {
+    const state = unsafeWindow.__INITIAL_STATE__ || {};
+    const basics = [state.detail?.basic, state.detail?.item?.basic, state.opus?.basic, state.opus?.item?.basic, state.item?.basic];
+    for (const basic of basics) {
+      const oid = basic?.comment_id_str || basic?.comment_id;
+      const type = Number(basic?.comment_type);
+      if (oid && Number.isInteger(type) && type > 0) return { oid: String(oid), type, creator: basic.uid || 0 };
+    }
+    return null;
+  }
+
   async function getDynamicCommentTarget(dynamicId) {
     if (!dynamicId) return null;
-    const res = await fetch(`https://api.bilibili.com/x/polymer/web-dynamic/v1/detail?id=${dynamicId}`, {
-      credentials: 'include'
-    });
-    const json = await res.json();
-    const item = json.data?.item;
-    const basic = item?.basic || {};
-    const oid = basic.comment_id_str || basic.comment_id || item?.id_str || dynamicId;
-    const type = Number(basic.comment_type || basic.comment_type_str || 17);
-    const creator = item?.modules?.module_author?.mid || item?.modules?.module_author?.uid || 0;
-    return oid ? { oid: String(oid), type, creator } : null;
+    const isOpusPage = PAGE_RE.opus.test(location.href);
+    const cacheKey = `${isOpusPage ? 'opus' : 'dynamic'}:${dynamicId}`;
+    const cached = dynamicTargetCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      if (cached.error) throw cached.error;
+      return cached.target;
+    }
+    const fromState = getDynamicTargetFromPageState();
+    if (fromState) {
+      dynamicTargetCache.set(cacheKey, { target: fromState, expiresAt: Date.now() + 30000 });
+      return fromState;
+    }
+    const detailPaths = isOpusPage ? ['opus/detail', 'detail'] : ['detail'];
+    let lastError = null;
+    for (const path of detailPaths) {
+      try {
+        const params = new URLSearchParams({ id: String(dynamicId) });
+        if (path === 'opus/detail') {
+          params.set('timezone_offset', String(new Date().getTimezoneOffset()));
+          params.set('features', 'onlyfansVote,onlyfansAssetsV2,decorationCard,htmlNewStyle,ugcDelete,editable,opusPrivateVisible,tribeeEdit,avatarAutoTheme,avatarTypeOpus');
+        }
+        const res = await nativePageFetch(`https://api.bilibili.com/x/polymer/web-dynamic/v1/${path}?${params}`, { credentials: 'include' });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const json = await res.json();
+        if (json.code !== 0) throw new Error(`${json.code} ${json.message || ''}`);
+        const item = json.data?.item || json.data?.opus?.item || json.data?.opus;
+        const basic = item?.basic || {};
+        const oid = basic.comment_id_str || basic.comment_id;
+        const type = Number(basic.comment_type);
+        if (!oid || !Number.isInteger(type) || type <= 0) throw new Error('详情响应缺少有效的 comment_id_str/comment_type');
+        const authorModule = Array.isArray(item?.modules)
+          ? item.modules.find(module => module?.module_type === 'MODULE_TYPE_AUTHOR')?.module_author
+          : item?.modules?.module_author;
+        const target = { oid: String(oid), type, creator: basic.uid || authorModule?.mid || authorModule?.uid || 0 };
+        dynamicTargetCache.set(cacheKey, { target, expiresAt: Date.now() + 30000 });
+        return target;
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    dynamicTargetCache.set(cacheKey, { error: lastError, expiresAt: Date.now() + 8000 });
+    throw lastError || new Error('无法读取动态评论目标');
   }
 
   function getVideoCommentTarget() {
@@ -860,7 +1121,7 @@
         node.closest?.('a[href*="/opus/"], a[href*="t.bilibili.com/"]');
       if (linkEl?.href) return linkEl.href;
       const did = root?.dataset?.did || root?.dataset?.dynamicId;
-      return did ? `https://www.bilibili.com/opus/${did}` : '';
+      return did ? `https://www.bilibili.com/zh-Hans/opus/${did}` : '';
     };
 
     const bind = () => {
@@ -1063,65 +1324,6 @@
     };
   }
 
-  /* ========== 播放器全屏 body class polyfill ========== */
-  // BPX 播放器全屏时只改 .bpx-player-container 的 data-screen 属性，
-  // 不会在 <body> 上加 player-mode-* 类。但我们的全屏 header 隐藏 CSS
-  // 依赖 body.player-mode-web 等选择器才能覆盖 z-index。
-  // 此 polyfill 把 data-screen 变化同步到 body class，不依赖 Bilibili Evolved。
-  function installPlayerModeBodyClassPolyfill() {
-    const SCREEN_CLASS_MAP = {
-      wide: 'player-mode-wide',
-      web: 'player-mode-web',
-      full: 'player-mode-full',
-      mini: 'player-mode-mini',
-    };
-    let lastScreen = 'normal';
-
-    const apply = (screen) => {
-      if (!document.body) return;
-      Object.values(SCREEN_CLASS_MAP).forEach(cls => document.body.classList.remove(cls));
-      const cls = SCREEN_CLASS_MAP[screen];
-      if (cls) document.body.classList.add(cls);
-    };
-
-    let observerInstalled = false;
-    const ensureObserver = () => {
-      if (observerInstalled) return;
-      const container = document.querySelector('.bpx-player-container');
-      if (!container || !document.body) return;
-      const observer = new MutationObserver(() => {
-        const screen = container.getAttribute('data-screen') || 'normal';
-        if (screen === lastScreen) return;
-        apply(screen);
-        lastScreen = screen;
-      });
-      observer.observe(container, { attributes: true, attributeFilter: ['data-screen'] });
-      observerInstalled = true;
-
-      const initial = container.getAttribute('data-screen') || 'normal';
-      if (initial !== 'normal') {
-        apply(initial);
-        lastScreen = initial;
-      }
-    };
-
-    ensureObserver();
-    // SPA 切视频后容器可能重建；轮询兜底，同时重试安装 observer
-    setInterval(() => {
-      const container = document.querySelector('.bpx-player-container');
-      if (!container) {
-        observerInstalled = false;
-        return;
-      }
-      ensureObserver();
-      const screen = container.getAttribute('data-screen') || 'normal';
-      if (screen !== lastScreen) {
-        apply(screen);
-        lastScreen = screen;
-      }
-    }, 1000);
-  }
-
   /* ========== 协议级画质解锁（拦截 playurl，服务端直接出 1080P）========== */
   const PROTOCOL_UNLOCK_TARGET_QN = 80;
   let playurlUnlockInstalled = false;
@@ -1129,7 +1331,14 @@
   function writePlayinfo(json, requestKey = '', generation = _videoGeneration) {
     try {
       if (!json || json.code !== 0 || generation !== _videoGeneration) return false;
+      recordVideoMaxQn(json, requestKey);
       if (requestKey) _playinfoKey = requestKey;
+      patchPlayerProfileQuality();
+      const _eff = getEffectiveTargetQn();
+      if (_eff < getTargetQn() && _videoMaxKey && _effectiveWarnKey !== _videoMaxKey) {
+        _effectiveWarnKey = _videoMaxKey;
+        console.log('[Bilibili脚本] 该视频最高仅 ' + qnName(_videoMaxQn) + '，按最高可用档切换（偏好 ' + qnName(getTargetQn()) + '）');
+      }
       _playinfoWriteAllow = true;
       _playinfoCache = json;
       try { unsafeWindow.__playinfo__ = json; } catch (e) {}
@@ -1177,6 +1386,56 @@
     return map[options.preferQuality] || PROTOCOL_UNLOCK_TARGET_QN;
   }
 
+  // 当前视频实际可用的最高画质档（qn）。0 表示未知，遇到新视频时重置。
+  let _videoMaxQn = 0;
+  let _videoMaxKey = '';
+  let _effectiveWarnKey = '';
+  const QN_TO_NAME = { 16: '360P', 32: '480P', 64: '720P', 74: '720P60', 80: '1080P', 112: '1080P+', 116: '1080P60', 120: '4K', 125: 'HDR', 126: '杜比', 127: '8K' };
+  const qnName = (qn) => QN_TO_NAME[qn] || (qn ? qn + 'P档' : '未知');
+
+  // 从 playurl 响应里提取「该视频最高存在哪一档」：dash / accept_quality / support_formats / quality 取最大
+  function recordVideoMaxQn(json, requestKey = '') {
+    try {
+      const d = json?.data;
+      if (!d) return _videoMaxQn;
+      const dashMax = Array.isArray(d.dash?.video) && d.dash.video.length
+        ? Math.max(...d.dash.video.map(v => Number(v.id) || 0)) : 0;
+      const acceptMax = Array.isArray(d.accept_quality) && d.accept_quality.length
+        ? Math.max(...d.accept_quality.map(Number).filter(Number.isFinite)) : 0;
+      const formatMax = Array.isArray(d.support_formats) && d.support_formats.length
+        ? Math.max(...d.support_formats.map(f => Number(f?.quality) || 0)) : 0;
+      // dash 存在时以实际流/格式表为准，避免个别响应把 data.quality 回显成请求值（如请求 80 但只给 64）
+      const declared = dashMax > 0
+        ? Math.max(dashMax, acceptMax, formatMax)
+        : Math.max(acceptMax, formatMax, Number(d.quality) || 0);
+      if (declared > 0) {
+        _videoMaxQn = Math.max(_videoMaxQn || 0, declared);
+        _videoMaxKey = requestKey || _videoMaxKey;
+      }
+      return _videoMaxQn;
+    } catch (e) { return _videoMaxQn; }
+  }
+
+  function resetVideoMaxQn() {
+    _videoMaxQn = 0;
+    _videoMaxKey = '';
+    _effectiveWarnKey = '';
+  }
+
+  // 拿不到 playurl 时的兜底：播放器支持列表里的最高档
+  function getVideoMaxQn() {
+    if (_videoMaxQn > 0) return _videoMaxQn;
+    const supported = getSupportedQualityValues(unsafeWindow.player);
+    return Array.isArray(supported) && supported.length ? Math.max(...supported) : 0;
+  }
+
+  // 实际切换目标：偏好档可用就用偏好，否则用视频自身的最高档
+  function getEffectiveTargetQn() {
+    const pref = getTargetQn();
+    const max = getVideoMaxQn();
+    return max > 0 ? Math.min(pref, max) : pref;
+  }
+
   async function buildPlayurlUrl(rawUrl, useTryLook = true) {
     const url = new URL(rawUrl, location.href);
     const params = {};
@@ -1197,8 +1456,8 @@
       const data = json.data || {};
       if (data.isPreview === 1 || data.preview === 1) return true;
       if (data.need_login === 1 || data.need_login === true) return true;
-      // 必须达到用户目标档（默认 1080=80），480/360 一律视为失败并重试
-      const target = getTargetQn();
+      // 目标取「偏好档」与「该视频已知最高档」的较小值：视频本身只有 720/480 时，不再误判为试用失败
+      const target = _videoMaxQn > 0 ? Math.min(getTargetQn(), _videoMaxQn) : getTargetQn();
       if (data.dash && Array.isArray(data.dash.video) && data.dash.video.length > 0) {
         return Math.max(...data.dash.video.map(v => v.id || 0)) < target;
       }
@@ -1332,7 +1591,7 @@
 
   function installPlayurlUnlock() {
     if (!options.enableProtocolUnlock) return;
-    if (!PAGE_RE.video.test(location.href) && !PAGE_RE.festival.test(location.href) && !PAGE_RE.list.test(location.href)) return;
+    if (!isPlaybackPage()) return;
     if (isBilibiliLoggedIn()) return;
     if (playurlUnlockInstalled) return;
     playurlUnlockInstalled = true;
@@ -1346,6 +1605,7 @@
       const signed = await buildPlayurlUrl(rawUrl, useTryLook);
       const res = await nativePageFetch(signed, { credentials: 'include', method: 'GET' });
       const json = await parseFetchResponseJson(res);
+      recordVideoMaxQn(json);
       return { res, json };
     };
 
@@ -1689,9 +1949,12 @@
       const host = u.hostname.toLowerCase();
       if (
         host === 'i0.hdslb.com' || host === 'i1.hdslb.com' || host === 'i2.hdslb.com' ||
-        host.endsWith('.hdslb.com') || host.endsWith('.bilibili.com') || host.endsWith('.bilivideo.com')
+        host.endsWith('.hdslb.com') || host === 'biliimg.com' || host.endsWith('.biliimg.com') ||
+        host.endsWith('.bilibili.com') || host.endsWith('.bilivideo.com')
       ) {
-        return u.href;
+      // B站图片尺寸后缀会返回压缩图；移除后缀可使用评论原图。
+      u.pathname = u.pathname.replace(/@[^/]*$/, '');
+      return u.href;
       }
       return '';
     } catch (e) {
@@ -1699,21 +1962,145 @@
     }
   }
 
+  function getReplyPictures(reply) {
+    const content = reply?.content || {};
+    const candidates = content.pictures || content.images || content.image || reply?.pictures || [];
+    const list = Array.isArray(candidates) ? [...candidates] : [candidates];
+    if (Array.isArray(content.rich_text_nodes)) {
+      content.rich_text_nodes.forEach(node => {
+        const nodeType = String(node?.type || node?.node_type || '').toLowerCase();
+        if (Array.isArray(node?.pics)) list.push(...node.pics);
+        else if (nodeType.includes('picture') || nodeType.includes('image') || node?.img_src || node?.img_url) list.push(node);
+      });
+    }
+    return list.map((picture) => {
+      const url = sanitizeImageUrl(typeof picture === 'string' ? picture :
+        (picture?.img_src || picture?.origin_url || picture?.url || picture?.src || picture?.img_url));
+      if (!url) return null;
+      const width = Math.max(0, Number(picture?.img_width || picture?.width) || 0);
+      const height = Math.max(0, Number(picture?.img_height || picture?.height) || 0);
+      return { url, width, height };
+    }).filter(Boolean).filter((picture, index, all) =>
+      all.findIndex(candidate => candidate.url === picture.url) === index
+    );
+  }
+
+  function renderReplyPictures(reply) {
+    const pictures = getReplyPictures(reply).map(({ url, width, height }) => {
+      const ratio = width && height ? ` aspect-ratio:${width}/${height};` : '';
+      return `<a class="reply-image-link" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer"><img class="reply-image" src="${escapeHtml(url)}" alt="评论图片" loading="lazy"${ratio ? ` style="${ratio}"` : ''} /></a>`;
+    }).join('');
+    return pictures ? `<div class="reply-images">${pictures}</div>` : '';
+  }
+
+  function sanitizeBilibiliLink(url) {
+    try {
+      const parsed = new URL(String(url || ''), location.href);
+      const host = parsed.hostname.toLowerCase();
+      if (parsed.protocol !== 'https:' || !(host === 'bilibili.com' || host.endsWith('.bilibili.com'))) return '';
+      return parsed.href;
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function renderReplyVote(reply) {
+    const content = reply?.content || {};
+    const voteNode = Array.isArray(content.rich_text_nodes)
+      ? content.rich_text_nodes.find(node => String(node?.type || node?.node_type || '').toLowerCase().includes('vote'))
+      : null;
+    const rawVote = content.vote || reply?.vote || voteNode?.vote || {};
+    const voteUrl = rawVote.url || rawVote.pc_url || '';
+    const urlVoteId = (() => {
+      try {
+        const parsed = new URL(voteUrl, location.href);
+        return parsed.searchParams.get('vote_id') || parsed.searchParams.get('id') || parsed.pathname.match(/(?:vote|poll)[/=_-](\d+)/i)?.[1];
+      } catch (e) { return ''; }
+    })();
+    const rawId = rawVote.vote_id || rawVote.id || content.vote_id || reply?.vote_id || voteNode?.vote_id || voteNode?.rid || urlVoteId ||
+      String(content.message || '').match(/\{vote:(\d+)\}/i)?.[1];
+    const voteId = sanitizeId(rawId);
+    if (voteId === '0' && !rawVote.title && !voteUrl) return '';
+    const title = rawVote.title || rawVote.subject || rawVote.name || '';
+    const options = rawVote.options || rawVote.choices || [];
+    const optionText = (Array.isArray(options) ? options : []).map(option =>
+      `<li>${escapeHtml(typeof option === 'string' ? option : option?.opt_desc || option?.desc || option?.title || option?.name || '')}</li>`
+    ).filter(item => !item.includes('<li></li>')).join('');
+    const safeVoteUrl = sanitizeBilibiliLink(voteUrl || rawVote.pc_url || '');
+    const voteTitle = escapeHtml(title || (voteId === '0' ? '投票' : `投票 #${voteId}`));
+    const titleHtml = safeVoteUrl
+      ? `<a class="reply-vote-title" href="${escapeHtml(safeVoteUrl)}" target="_blank" rel="noopener noreferrer">${voteTitle}</a>`
+      : `<strong class="reply-vote-title">${voteTitle}</strong>`;
+    const desc = rawVote.desc || rawVote.description || '';
+    const optionContent = optionText
+      ? `<ul class="reply-vote-options">${optionText}</ul>`
+      : (safeVoteUrl ? '<span class="reply-vote-desc">前往 B 站查看投票选项</span>' : '');
+    return `<div class="reply-vote-card" role="note"><span class="reply-vote-icon" aria-hidden="true">▤</span>${titleHtml}${desc ? `<span class="reply-vote-desc">${escapeHtml(desc)}</span>` : ''}${optionContent}</div>`;
+  }
+
   function renderReplyContent(reply) {
-    let text = escapeHtml(reply.content?.message || '');
-    if (reply.content?.emote) {
-      Object.entries(reply.content.emote).forEach(([key, emote]) => {
+    const content = reply.content || {};
+    const richText = Array.isArray(content.rich_text_nodes)
+      ? content.rich_text_nodes.map(node => {
+          const kind = String(node?.type || node?.node_type || '').toLowerCase();
+          const emote = node?.emote || node?.emoji;
+          const emoteUrl = sanitizeImageUrl(emote?.icon_url || emote?.url || node?.url);
+          if ((kind.includes('emote') || kind.includes('emoji')) && emoteUrl) {
+            const sizeClass = Number(emote?.size) === 1 ? ' small' : '';
+            return `<img class="reply-emote${sizeClass}" src="${escapeHtml(emoteUrl)}" alt="${escapeHtml(node.text || node.orig_text || '')}" loading="lazy" />`;
+          }
+          if (kind.includes('_at') && node.rid) {
+            const mid = sanitizeId(node.rid);
+            if (mid !== '0') return `<a class="reply-mention" href="https://space.bilibili.com/${mid}" target="_blank" rel="noopener noreferrer">${escapeHtml(node.text || node.orig_text || '')}</a>`;
+          }
+          const nodeLink = sanitizeBilibiliLink(node?.jump_url);
+          if (nodeLink) return `<a class="reply-inline-link" href="${escapeHtml(nodeLink)}" target="_blank" rel="noopener noreferrer">${escapeHtml(node.text || node.orig_text || '')}</a>`;
+          return escapeHtml(node.text || node.orig_text || node.name || '');
+        }).join('')
+      : '';
+    let text = content.message ? escapeHtml(content.message) : richText;
+    if (content.emote) {
+      Object.entries(content.emote).sort(([a], [b]) => b.length - a.length).forEach(([key, emote]) => {
         const esc = escapeHtml(key);
         const imgUrl = sanitizeImageUrl(emote?.url);
         if (!imgUrl) return;
+        const size = Number(emote?.meta?.size) === 1 ? ' small' : '';
         text = text.replace(
           new RegExp(esc.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g'),
-          `<img class="reply-emote" src="${escapeHtml(imgUrl)}" alt="${esc}" />`
+          `<img class="reply-emote${size}" src="${escapeHtml(imgUrl)}" alt="${esc}" loading="lazy" />`
         );
       });
     }
-    text = text.replace(/@([^\s,，：:@\n]+)/g, '<a class="reply-mention" href="javascript:void(0)">@$1</a>');
-    return text;
+    const extraLinks = [];
+    if (content.jump_url) {
+      Object.entries(content.jump_url).sort(([a], [b]) => b.length - a.length).forEach(([rawText, link]) => {
+        const label = escapeHtml(rawText);
+        const href = sanitizeBilibiliLink(link?.pc_url || link?.url || rawText);
+        if (!href) return;
+        const anchor = `<a class="reply-inline-link" href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${escapeHtml(link?.title || rawText)}</a>`;
+        if (text.includes(label)) {
+          text = text.replace(new RegExp(label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g'), anchor);
+        } else {
+          extraLinks.push(anchor);
+        }
+      });
+    }
+    if (content.at_name_to_mid) {
+      Object.entries(content.at_name_to_mid).sort(([a], [b]) => b.length - a.length).forEach(([mention, uid]) => {
+        const mid = sanitizeId(uid);
+        if (mid === '0') return;
+        const label = escapeHtml(mention);
+        text = text.replace(new RegExp(label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g'),
+          `<a class="reply-mention" href="https://space.bilibili.com/${mid}" target="_blank" rel="noopener noreferrer">${label}</a>`);
+      });
+    }
+    text = text.replace(/\{vote:\d+\}/gi, '');
+    const hasStructuredMentions = !!content.at_name_to_mid || (Array.isArray(content.rich_text_nodes) &&
+      content.rich_text_nodes.some(node => String(node?.type || node?.node_type || '').toLowerCase().includes('_at')));
+    if (!hasStructuredMentions) {
+      text = text.replace(/@([^\s,，：:@\n]+)/g, '<a class="reply-mention" href="javascript:void(0)">@$1</a>');
+    }
+    return `${text}${extraLinks.length ? `<div class="reply-inline-links">${extraLinks.join(' ')}</div>` : ''}${renderReplyPictures(reply)}${renderReplyVote(reply)}`;
   }
 
   function appendCommentItem(replyData, isTop) {
@@ -1723,10 +2110,8 @@
     const mid = sanitizeId(replyData.mid);
     const rpid = sanitizeId(replyData.rpid);
     const avatar = sanitizeImageUrl(replyData.member?.avatar) || 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
-    const isVip = replyData.member?.vip?.vipStatus === 1;
     const isUp = Number(mid) === Number(commentCreatorID);
     const level = sanitizeLevel(replyData.member?.level_info?.current_level);
-    const nameStyle = isVip ? ' style="color:#fb7299"' : '';
     const upBadge = isUp ? '<span class="reply-up-badge">UP主</span>' : '';
     const subReplies = (replyData.replies || []).slice(0, 3);
     const subCount = Number(replyData.rcount) || 0;
@@ -1736,12 +2121,11 @@
       const subItems = subReplies.map(sub => {
         const sMid = sanitizeId(sub.mid);
         const sAvatar = sanitizeImageUrl(sub.member?.avatar) || avatar;
-        const sVip = sub.member?.vip?.vipStatus === 1;
         const sUp = Number(sMid) === Number(commentCreatorID);
         return `<div class="sub-reply-item">
           <a class="sub-reply-avatar" href="https://space.bilibili.com/${sMid}" target="_blank" rel="noopener noreferrer"><img src="${escapeHtml(sAvatar)}" alt="" loading="lazy" /></a>
           <div class="sub-reply-main">
-            <a class="sub-reply-username" href="https://space.bilibili.com/${sMid}" target="_blank" rel="noopener noreferrer"${sVip ? ' style="color:#fb7299"' : ''}>${escapeHtml(sub.member?.uname || '')}</a>${sUp ? '<span class="reply-up-badge reply-up-badge-sm">UP主</span>' : ''}：<span class="sub-reply-text">${renderReplyContent(sub)}</span>
+            <a class="sub-reply-username" href="https://space.bilibili.com/${sMid}" target="_blank" rel="noopener noreferrer">${escapeHtml(sub.member?.uname || '')}</a>${sUp ? '<span class="reply-up-badge reply-up-badge-sm">UP主</span>' : ''}：<span class="sub-reply-text">${renderReplyContent(sub)}</span>
             <span class="sub-reply-time">${commentFormatTime(sub.ctime)}</span>
           </div>
         </div>`;
@@ -1757,12 +2141,12 @@
       <a class="reply-avatar" href="https://space.bilibili.com/${mid}" target="_blank" rel="noopener noreferrer"><img src="${escapeHtml(avatar)}" alt="" loading="lazy" /></a>
       <div class="reply-main">
         <div class="reply-header">
-          <a class="reply-username" href="https://space.bilibili.com/${mid}" target="_blank" rel="noopener noreferrer"${nameStyle}>${escapeHtml(replyData.member?.uname || '')}</a>${upBadge}<span class="reply-level lv-${level}">Lv.${level}</span>
+          <a class="reply-username" href="https://space.bilibili.com/${mid}" target="_blank" rel="noopener noreferrer">${escapeHtml(replyData.member?.uname || '')}</a>${upBadge}<span class="reply-level lv-${level}">Lv.${level}</span>
         </div>
         <div class="reply-text">${renderReplyContent(replyData)}</div>
         <div class="reply-footer">
           <span class="reply-time">${commentFormatTime(replyData.ctime)}</span>
-          <span class="reply-likes">${escapeHtml(String(replyData.like || 0))}</span>
+          <span class="reply-likes"><span class="reply-like-icon" aria-hidden="true">♥</span> ${escapeHtml(String(replyData.like || 0))}</span>
         </div>
         ${subHtml}
       </div>
@@ -1799,14 +2183,13 @@
         data.data.replies.forEach(sub => {
           const sMid = sanitizeId(sub.mid);
           const sAvatar = sanitizeImageUrl(sub.member?.avatar) || 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
-          const sVip = sub.member?.vip?.vipStatus === 1;
           const sUp = Number(sMid) === Number(commentCreatorID);
           const el = document.createElement('div');
           el.className = 'sub-reply-item';
           el.innerHTML = `
             <a class="sub-reply-avatar" href="https://space.bilibili.com/${sMid}" target="_blank" rel="noopener noreferrer"><img src="${escapeHtml(sAvatar)}" alt="" loading="lazy" /></a>
             <div class="sub-reply-main">
-              <a class="sub-reply-username" href="https://space.bilibili.com/${sMid}" target="_blank" rel="noopener noreferrer"${sVip ? ' style="color:#fb7299"' : ''}>${escapeHtml(sub.member?.uname || '')}</a>${sUp ? '<span class="reply-up-badge reply-up-badge-sm">UP主</span>' : ''}：<span class="sub-reply-text">${renderReplyContent(sub)}</span>
+              <a class="sub-reply-username" href="https://space.bilibili.com/${sMid}" target="_blank" rel="noopener noreferrer">${escapeHtml(sub.member?.uname || '')}</a>${sUp ? '<span class="reply-up-badge reply-up-badge-sm">UP主</span>' : ''}：<span class="sub-reply-text">${renderReplyContent(sub)}</span>
               <span class="sub-reply-time">${commentFormatTime(sub.ctime)}</span>
             </div>`;
           container.appendChild(el);
@@ -1951,7 +2334,7 @@
       <div class="comment-container" id="bili-custom-comments">
         <div class="reply-header bili-comment-header">
           <div class="reply-navigation">
-            <ul class="nav-bar" style="display:flex;justify-content:space-between;align-items:center;list-style:none;margin:0;padding:0 0 12px;border-bottom:1px solid #e3e5e7">
+            <ul class="nav-bar" style="display:flex;justify-content:space-between;align-items:center;list-style:none;margin:0;padding:0 0 12px;border-bottom:1px solid currentColor">
               <li class="nav-title bili-comment-title" style="font-size:18px;font-weight:700">评论 <span class="total-reply" id="bili-total-reply"></span></li>
               <li class="nav-sort bili-comment-sort" style="display:flex;gap:16px">
                 <span class="sort-btn hot-sort active" data-sort="2">最热</span>
@@ -1962,8 +2345,8 @@
         </div>
         <div class="reply-warp">
           <div class="reply-list" id="bili-comment-list"></div>
-          <div id="bili-comment-loader" style="display:none;text-align:center;padding:16px;color:#9499a0">加载中...</div>
-          <div id="bili-comment-end" style="display:none;text-align:center;padding:16px;color:#9499a0;font-size:13px">没有更多评论了</div>
+          <div id="bili-comment-loader" style="display:none;text-align:center;padding:16px">加载中...</div>
+          <div id="bili-comment-end" style="display:none;text-align:center;padding:16px;font-size:13px">没有更多评论了</div>
           ${options.enableReplyPagination
             ? `<div id="bili-comment-pagination"><button id="bili-prev-page" disabled>上一页</button><span id="bili-page-info">第 1 页</span><button id="bili-next-page">下一页</button><label class="bili-page-jump">跳至 <input id="bili-jump-page-input" type="number" min="1" inputmode="numeric" /><button id="bili-jump-page">跳转</button></label></div>`
             : `<div id="bili-scroll-anchor"></div>`}
@@ -2039,14 +2422,14 @@
       if (!host.querySelector('#bili-comment-loader')) {
         const loader = document.createElement('div');
         loader.id = 'bili-comment-loader';
-        loader.style.cssText = 'display:none;text-align:center;padding:16px;color:#9499a0';
+        loader.style.cssText = 'display:none;text-align:center;padding:16px';
         loader.textContent = '加载中...';
         list.parentNode?.appendChild(loader);
       }
       if (!host.querySelector('#bili-comment-end')) {
         const endEl = document.createElement('div');
         endEl.id = 'bili-comment-end';
-        endEl.style.cssText = 'display:none;text-align:center;padding:16px;color:#9499a0;font-size:13px';
+        endEl.style.cssText = 'display:none;text-align:center;padding:16px;font-size:13px';
         endEl.textContent = '没有更多评论了';
         list.parentNode?.appendChild(endEl);
       }
@@ -2165,50 +2548,59 @@
     commentCurrentPage = 0;
     commentTotalCount = 0;
 
-    GM_addStyle(`
-#bili-custom-comments,.comment-container#bili-custom-comments{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB",sans-serif;font-size:14px;color:#222;padding:16px 0;min-height:120px}
+    addStyle(`
+#bili-custom-comments,.comment-container#bili-custom-comments{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB",sans-serif;font-size:14px;padding:16px 0;min-height:120px}
 .bili-comment-header{margin-bottom:8px}
-.bili-comment-title{font-size:18px;font-weight:700;color:#18191c}
+.bili-comment-title{font-size:18px;font-weight:700}
 .bili-comment-sort{display:flex;gap:16px}
-.sort-btn{cursor:pointer;color:#9499a0;font-size:14px;padding:4px 8px;border-radius:4px;transition:color .2s}
-.sort-btn.active{color:#00aeec;font-weight:700}
-.sort-btn:hover{color:#00aeec}
-.reply-item{display:flex;gap:12px;padding:16px 0;border-bottom:1px solid #e3e5e7}
-.reply-item.reply-top{background:#fef9f0;border-radius:8px;padding:16px;margin-bottom:8px;border-bottom:none}
-.reply-avatar img{width:40px;height:40px;border-radius:50%;object-fit:cover;background:#e3e5e7}
+.sort-btn{cursor:pointer;font-size:14px;padding:4px 8px;border-radius:4px;transition:opacity .2s}
+.sort-btn.active{font-weight:700}
+.sort-btn:hover{opacity:.75}
+.reply-item{display:flex;gap:12px;padding:16px 0;border-bottom:1px solid color-mix(in srgb,currentColor 18%,transparent)}
+.reply-item.reply-top{border-radius:8px;padding:16px;margin-bottom:8px}
+.reply-avatar img{width:40px;height:40px;border-radius:50%;object-fit:cover}
 .reply-main{flex:1;min-width:0}
 .reply-header{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:6px}
-.reply-username{color:#61666d;font-weight:600;text-decoration:none}
-.reply-username:hover{color:#00aeec}
-.reply-level{font-size:11px;padding:1px 4px;border-radius:3px;background:#e3e5e7;color:#9499a0}
-.lv-3,.lv-4{background:#e8ffe8;color:#52c41a}
-.lv-5,.lv-6{background:#fff7e6;color:#fa8c16}
-.reply-up-badge{font-size:11px;padding:1px 4px;border-radius:3px;background:#fb7299;color:#fff}
+.reply-username{font-weight:600;text-decoration:none}
+.reply-username:hover{text-decoration:underline}
+.reply-level{font-size:11px;padding:1px 4px;border-radius:3px;border:1px solid currentColor;opacity:.75}
+.lv-3,.lv-4,.lv-5,.lv-6{border-color:currentColor}
+.reply-up-badge{font-size:11px;padding:1px 4px;border-radius:3px;border:1px solid currentColor}
 .reply-up-badge-sm{font-size:10px;padding:0 3px}
-.reply-text{color:#18191c;line-height:1.7;word-break:break-word;margin-bottom:8px}
+.reply-text{line-height:1.7;word-break:break-word;margin-bottom:8px}
 .reply-emote{height:20px;vertical-align:middle}
-.reply-mention{color:#00aeec;text-decoration:none}
-.reply-footer{display:flex;align-items:center;gap:16px;color:#9499a0;font-size:12px}
-.sub-reply-list{margin-top:10px;background:#f6f7f8;border-radius:8px;padding:8px 12px}
-.sub-reply-item{display:flex;gap:8px;padding:6px 0;border-bottom:1px solid #e3e5e7}
+.reply-emote.small{height:16px}
+.reply-inline-link{text-decoration:underline}
+.reply-inline-links{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.reply-images{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.reply-image-link{display:inline-block;max-width:min(100%,520px);line-height:0}
+.reply-image{display:block;width:auto;max-width:100%;max-height:520px;object-fit:contain;border-radius:4px}
+.reply-vote-card{display:grid;grid-template-columns:auto 1fr;gap:4px 8px;margin-top:8px;padding:10px;border:1px solid currentColor;border-radius:6px;opacity:.9}
+.reply-vote-card ul,.reply-vote-note{grid-column:2;margin:0;padding-left:18px}
+.reply-vote-icon{font-size:1.1em}
+.reply-like-icon{font-size:11px}
+.reply-mention{text-decoration:underline}
+.reply-footer{display:flex;align-items:center;gap:16px;font-size:12px;opacity:.75}
+.sub-reply-list{margin-top:10px;border:1px solid color-mix(in srgb,currentColor 18%,transparent);border-radius:8px;padding:8px 12px}
+.sub-reply-item{display:flex;gap:8px;padding:6px 0;border-bottom:1px solid color-mix(in srgb,currentColor 18%,transparent)}
 .sub-reply-item:last-child{border-bottom:none}
-.sub-reply-avatar img{width:24px;height:24px;border-radius:50%;object-fit:cover;background:#e3e5e7}
+.sub-reply-avatar img{width:24px;height:24px;border-radius:50%;object-fit:cover}
 .sub-reply-main{flex:1;min-width:0;font-size:13px;line-height:1.6}
-.sub-reply-username{color:#61666d;font-weight:600;text-decoration:none;margin-right:2px}
-.sub-reply-username:hover{color:#00aeec}
-.sub-reply-text{color:#18191c;word-break:break-word}
-.sub-reply-time{color:#9499a0;font-size:11px;margin-left:6px}
-.sub-reply-more{cursor:pointer;color:#00aeec;font-size:13px;padding:8px 0;text-align:center}
+.sub-reply-username{font-weight:600;text-decoration:none;margin-right:2px}
+.sub-reply-username:hover{text-decoration:underline}
+.sub-reply-text{word-break:break-word}
+.sub-reply-time{font-size:11px;margin-left:6px;opacity:.75}
+.sub-reply-more{cursor:pointer;font-size:13px;padding:8px 0;text-align:center;text-decoration:underline}
 .sub-reply-more:hover{opacity:.8}
-.sub-reply-loading{color:#9499a0;font-size:13px;padding:6px 0;text-align:center}
+.sub-reply-loading{font-size:13px;padding:6px 0;text-align:center;opacity:.75}
 #bili-comment-pagination{display:flex;justify-content:center;align-items:center;gap:16px;padding:16px 0}
-#bili-comment-pagination button{padding:6px 16px;border:1px solid #ddd;border-radius:4px;cursor:pointer;background:#fff;color:#555;transition:all .2s}
-#bili-comment-pagination button:hover:not(:disabled){border-color:#00aeec;color:#00aeec}
+#bili-comment-pagination button{padding:6px 16px;border:1px solid currentColor;border-radius:4px;cursor:pointer;background:transparent;color:inherit;transition:all .2s}
+#bili-comment-pagination button:hover:not(:disabled){opacity:.75}
 #bili-comment-pagination button:disabled{opacity:.5;cursor:not-allowed}
-#bili-page-info{color:#555;font-size:14px}
-.bili-page-jump{display:flex;align-items:center;gap:6px;color:#555;font-size:14px}
-#bili-jump-page-input{width:72px;height:30px;padding:0 8px;border:1px solid #ddd;border-radius:4px;outline:none}
-#bili-jump-page-input:focus{border-color:#00aeec}
+#bili-page-info{font-size:14px}
+.bili-page-jump{display:flex;align-items:center;gap:6px;font-size:14px}
+#bili-jump-page-input{width:72px;height:30px;padding:0 8px;border:1px solid currentColor;border-radius:4px;outline:none;background:transparent;color:inherit}
+#bili-jump-page-input:focus{outline:1px solid currentColor}
 .login-tip,.fixed-reply-box{display:none!important}
 `);
 
@@ -2341,7 +2733,6 @@
 
   /* ========== 1. 主模块安装 ========== */
 
-  installPlayerModeBodyClassPolyfill();
   installRcmdLoginGuard();
   installLiveAreaUnlock();
   installPlayurlUnlock();
@@ -2356,7 +2747,9 @@
   }
 
   // 倍速控制属于通用播放器功能，登录与未登录状态都安装。
-  //installPlaybackRateController();
+  // 倍速播放增强已移除：不再安装倍速控制模块（含倍速按钮/强制倍速/长按临时倍速，
+  // 以及同一模块内的前进/后退悬浮按钮）。需要恢复时取消下一行注释即可。
+  // installPlaybackRateController();
 
   /* ========== 1. 如果已登录直接退出 ========== */
   if (isBilibiliLoggedIn()) return;
@@ -2397,7 +2790,7 @@
   ].join(',');
 
   /* 2-2 CSS：顶栏最高层级 + 更广登录层隐藏（仍避开顶栏内部） */
-  GM_addStyle(`
+  addStyle(`
     .bili-header, #bili-header-container, .bili-header__bar, #biliMainHeader, .fixed-header {
       position: relative !important; z-index: 100001 !important;
       pointer-events: auto !important; visibility: visible !important; opacity: 1 !important;
@@ -2406,6 +2799,31 @@
     .bili-header .search-panel, .bili-header .search-panel-popover {
       position: relative !important; z-index: 100002 !important;
       pointer-events: auto !important; visibility: visible !important; opacity: 1 !important;
+    }
+    /* 网页全屏时播放器 z-index 为 100000，顶栏需让出层级，否则会盖住播放器（#31）；:has 单独成组，避免不支持时整组失效 */
+    body.webscreen-fix .bili-header,
+    body.webscreen-fix #bili-header-container,
+    body.webscreen-fix .bili-header__bar,
+    body.webscreen-fix #biliMainHeader,
+    body.webscreen-fix .fixed-header,
+    body.webscreen-fix .bili-header .center-search-container,
+    body.webscreen-fix .bili-header .nav-search,
+    body.webscreen-fix .bili-header .nav-search-input,
+    body.webscreen-fix .bili-header .search-panel,
+    body.webscreen-fix .bili-header .search-panel-popover {
+      z-index: auto !important;
+    }
+    body:has(.bpx-player-container[data-screen="web"]) .bili-header,
+    body:has(.bpx-player-container[data-screen="web"]) #bili-header-container,
+    body:has(.bpx-player-container[data-screen="web"]) .bili-header__bar,
+    body:has(.bpx-player-container[data-screen="web"]) #biliMainHeader,
+    body:has(.bpx-player-container[data-screen="web"]) .fixed-header,
+    body:has(.bpx-player-container[data-screen="web"]) .bili-header .center-search-container,
+    body:has(.bpx-player-container[data-screen="web"]) .bili-header .nav-search,
+    body:has(.bpx-player-container[data-screen="web"]) .bili-header .nav-search-input,
+    body:has(.bpx-player-container[data-screen="web"]) .bili-header .search-panel,
+    body:has(.bpx-player-container[data-screen="web"]) .bili-header .search-panel-popover {
+      z-index: auto !important;
     }
     .bili-mini-mask, .bili-mini-login-mask, .mini-login-mask, .bili-login-v2-mask,
     .login-panel-mask, [class*="login-mask"], [class*="mini-login-mask"],
@@ -2416,50 +2834,6 @@
     .bpx-player-container .login-tip {
       display: none !important; pointer-events: none !important;
       opacity: 0 !important; visibility: hidden !important;
-    }
-    /* 全屏时隐藏顶栏，防止 z-index: 100001 浮在全屏播放器上方。
-       覆盖 B 站 body-class 网页全屏（webscreen-fix / player-mode-web/full/fullscreen-fix/full-win）
-       和浏览器 Fullscreen API。
-       - webscreen-fix: Bilibili 原生 BPX 播放器网页全屏时加在 body 上的类（无 Bilibili Evolved 时）
-       - player-mode-*: Bilibili Evolved 的 playerModePolyfill 同步的类 */
-    body.webscreen-fix .bili-header,
-    body.webscreen-fix #bili-header-container,
-    body.webscreen-fix .bili-header__bar,
-    body.webscreen-fix #biliMainHeader,
-    body.webscreen-fix .fixed-header,
-    body.player-mode-web .bili-header,
-    body.player-mode-web #bili-header-container,
-    body.player-mode-web .bili-header__bar,
-    body.player-mode-web #biliMainHeader,
-    body.player-mode-web .fixed-header,
-    body.player-mode-full .bili-header,
-    body.player-mode-full #bili-header-container,
-    body.player-mode-full .bili-header__bar,
-    body.player-mode-full #biliMainHeader,
-    body.player-mode-full .fixed-header,
-    body.player-fullscreen-fix .bili-header,
-    body.player-fullscreen-fix #bili-header-container,
-    body.player-fullscreen-fix .bili-header__bar,
-    body.player-fullscreen-fix #biliMainHeader,
-    body.player-fullscreen-fix .fixed-header,
-    body.player-full-win .bili-header,
-    body.player-full-win #bili-header-container,
-    body.player-full-win .bili-header__bar,
-    body.player-full-win #biliMainHeader,
-    body.player-full-win .fixed-header,
-    :fullscreen .bili-header,
-    :fullscreen #bili-header-container,
-    :fullscreen .bili-header__bar,
-    :fullscreen #biliMainHeader,
-    :fullscreen .fixed-header,
-    :-webkit-full-screen .bili-header,
-    :-webkit-full-screen #bili-header-container,
-    :-webkit-full-screen .bili-header__bar,
-    :-webkit-full-screen #biliMainHeader,
-    :-webkit-full-screen .fixed-header {
-      display: none !important;
-      z-index: auto !important;
-      position: static !important;
     }
   `);
 
@@ -2556,6 +2930,7 @@
       let currentMedia = null;
       let isUserPaused = false;
       let hasPlaybackStarted = false;
+      let hasMediaEnded = false;
 
       const markTrustedAction = (event) => {
         if (event && event.isTrusted === false) return;
@@ -2564,6 +2939,14 @@
 
       const canPauseNow = () => {
         return allowInternalPause || Date.now() - lastTrustedActionTime <= CONFIG.CLICK_TIMEOUT;
+      };
+
+      const isAtMediaEnd = (media) => {
+        if (!media) return false;
+        if (media.ended) return true;
+        return Number.isFinite(media.duration)
+          && media.duration > 0
+          && media.currentTime >= media.duration - 0.5;
       };
 
       document.addEventListener('pointerdown', markTrustedAction, { passive: true, capture: true });
@@ -2578,6 +2961,7 @@
       if (originPause) {
         player.pause = function () {
           if (currentMedia && !hasPlaybackStarted) return originPause(...arguments);
+          if (isAtMediaEnd(currentMedia)) return originPause(...arguments);
           if (!canPauseNow()) return;
           return originPause(...arguments);
         };
@@ -2618,7 +3002,7 @@
       };
 
       const safePlay = (media, reason = 'resume') => {
-        if (!media) return Promise.resolve();
+        if (!media || hasMediaEnded || isAtMediaEnd(media)) return Promise.resolve();
         return Promise.resolve(media.play()).then(() => {
           // 自动播放策略可能把视频静音；立即尝试恢复，用户手势后再保底一次
           restoreUnmute(media, reason);
@@ -2659,6 +3043,7 @@
 
         media.pause = function () {
           if (!hasPlaybackStarted) return originMediaPause();
+          if (isAtMediaEnd(media)) return originMediaPause();
           if (!canPauseNow()) return;
           return originMediaPause();
         };
@@ -2667,7 +3052,10 @@
           if (media !== currentMedia || !media.isConnected) return;
           if (!hasPlaybackStarted) return;
           if (allowInternalPause) return;
-          if (media.ended) return; // 视频自然播放结束，不强制恢复播放
+          if (hasMediaEnded || isAtMediaEnd(media)) {
+            hasMediaEnded = true;
+            return;
+          }
 
           if (Date.now() - lastTrustedActionTime <= CONFIG.CLICK_TIMEOUT) {
             isUserPaused = true;
@@ -2680,6 +3068,7 @@
 
         media.addEventListener('play', () => {
           if (media !== currentMedia || !media.isConnected) return;
+          hasMediaEnded = false;
           hasPlaybackStarted = true;
           isUserPaused = false;
           restoreUnmute(media, 'play-event');
@@ -2690,7 +3079,14 @@
           restoreUnmute(media, 'playing-event');
         }, true);
 
+        media.addEventListener('ended', () => {
+          if (media !== currentMedia || !media.isConnected) return;
+          hasMediaEnded = true;
+          isUserPaused = false;
+        }, true);
+
         media.addEventListener('loadedmetadata', () => {
+          hasMediaEnded = false;
           rememberVolumeFrom(media);
           // 刷新后媒体常以 muted 初始化，若用户未主动静音则恢复
           setTimeout(() => restoreUnmute(media, 'loadedmetadata'), 50);
@@ -2705,6 +3101,7 @@
           const media = unsafeWindow.player?.mediaElement?.();
           if (media && media !== currentMedia) {
             currentMedia = media;
+            hasMediaEnded = !!media.ended;
             hasPlaybackStarted = !media.paused && !media.ended;
             isUserPaused = false;
             bindMediaGuard(media);
@@ -2722,6 +3119,7 @@
           bindMediaGuard(media);
           if (media && media !== currentMedia) {
             currentMedia = media;
+            hasMediaEnded = !!media.ended;
             hasPlaybackStarted = !media.paused && !media.ended;
             isUserPaused = false;
           } else {
@@ -2733,7 +3131,7 @@
 
       setInterval(() => {
         const media = currentMedia;
-        if (!media || !hasPlaybackStarted || media.ended || document.hidden || allowInternalPause || isUserPaused) return;
+        if (!media || !hasPlaybackStarted || hasMediaEnded || media.ended || document.hidden || allowInternalPause || isUserPaused) return;
         if (media.paused) {
           safePlay(media, 'auto-resume');
         } else if (media.muted && !userWantsMuted) {
@@ -2754,73 +3152,42 @@
 
   /* ========== 客户端兜底（关闭协议级解锁时启用）========== */
   const installClientArchFallback = () => {
-    const originDef = Object.defineProperty;
-    let definePropertyCallCount = 0;
-    Object.defineProperty = function (obj, prop, desc) {
-      if (prop === 'isViewToday' || prop === 'isVideoAble') {
-        let isLikelyPlayerState = true;
-        try {
-          if (obj === globalThis || obj === unsafeWindow || obj === window) isLikelyPlayerState = false;
-          else if (obj instanceof Element) isLikelyPlayerState = false;
-          else if (desc && 'value' in desc && !('get' in desc) && !('set' in desc)) isLikelyPlayerState = false;
-          else if (desc && typeof desc.get === 'function') {
-            const getterText = String(desc.get);
-            if (!/play|trial|view|able|quality|qn/i.test(getterText)) {
-              isLikelyPlayerState = false;
-            }
-          }
-        } catch (e) { isLikelyPlayerState = false; }
-
-        definePropertyCallCount++;
-        if (isLikelyPlayerState) {
-          desc = { get: () => true, enumerable: false, configurable: true };
+    const patchTrialFlags = (objectCtor) => {
+      const originDef = objectCtor?.defineProperty;
+      if (typeof originDef !== 'function' || originDef.__bfqTrialFlagsPatched) return;
+      const patched = function (obj, prop, desc) {
+      if (options.enableTrial1080p && (prop === 'isViewToday' || prop === 'isVideoAble')) {
+        if (obj !== globalThis && obj !== unsafeWindow && obj !== window && !(obj instanceof Element)) {
+          desc = { get: () => true, enumerable: !!desc?.enumerable, configurable: true };
         }
       }
       return originDef.call(this, obj, prop, desc);
+      };
+      originDef(patched, '__bfqTrialFlagsPatched', { value: true });
+      objectCtor.defineProperty = patched;
     };
+    patchTrialFlags(Object);
+    if (unsafeWindow.Object && unsafeWindow.Object !== Object) patchTrialFlags(unsafeWindow.Object);
 
-    /* 3-2 试用倒计时延长到 3 亿秒 */
-    const originSetTimeout = unsafeWindow.setTimeout;
-    const originSetInterval = unsafeWindow.setInterval;
-    const shouldExtendTrialTimer = (fn, delayNum) => {
-      if (delayNum !== 30000 && delayNum !== 60000 && delayNum !== 62000 && delayNum !== 90000) return false;
-      const fnText = typeof fn === 'function' ? String(fn) : String(fn || '');
-      return (
-        fnText.includes('试看') ||
-        fnText.includes('trial') ||
-        fnText.includes('isViewToday') ||
-        fnText.includes('isVideoAble') ||
-        fnText.includes('absolutePlayTime')
-      );
+    // 参考用户提供的 v50 脚本：不改写全局定时器，避免干扰站点心跳与进度上报。
+    // 试用按钮与画质请求共用冷却，已达标或状态未知时不触碰播放器。
+    let lastQualityActionAt = 0;
+    let pendingTrialClick = false;
+    const clickedTrialButtons = new WeakSet();
+    const canActOnQuality = () => {
+      return isPlaybackPage() && !document.hidden && !isBilibiliLoggedIn()
+        && canForceTrialQuality(options.enableTrial1080p, getKnownQualityState(), lastQualityActionAt);
     };
-
-    unsafeWindow.setTimeout = (fn, delay) => {
-      const delayNum = Number(delay);
-      if (shouldExtendTrialTimer(fn, delayNum)) {
-        delay = CONFIG.TRIAL_TIMEOUT;
-      }
-      return originSetTimeout.call(unsafeWindow, fn, delay);
-    };
-    unsafeWindow.setInterval = (fn, delay) => {
-      const delayNum = Number(delay);
-      if (shouldExtendTrialTimer(fn, delayNum)) {
-        delay = CONFIG.TRIAL_TIMEOUT;
-      }
-      return originSetInterval.call(unsafeWindow, fn, delay);
-    };
-
-    /* 3-3 点击试用按钮 + 画质切换 + 兜底拔高 */
-    const QUALITY_MAP = { 1080: 80, 720: 64, 480: 32, 360: 16 };
-    const TARGET_QUALITY = () => QUALITY_MAP[options.preferQuality] || 80;
-
-    let qualityDropWatcherStarted = false;
-    let reUnlockTimerId = null;
 
     const requestTargetQuality = (reason = 'manual') => {
-      const target = TARGET_QUALITY();
+      if (!canActOnQuality()) return false;
+      const target = getEffectiveTargetQn();
       try {
-        if (unsafeWindow.player?.getSupportedQualityList?.()?.includes(target)) {
-          Promise.resolve(unsafeWindow.player.requestQuality(target)).catch((err) => {
+        const player = unsafeWindow.player;
+        const supported = getSupportedQualityValues(player);
+        if (typeof player?.requestQuality === 'function' && (!supported.length || supported.includes(target))) {
+          lastQualityActionAt = Date.now();
+          Promise.resolve(player.requestQuality(target)).catch((err) => {
             if (!String(err?.message || err).includes('Same as current quality')) {
               console.warn('[Bilibili脚本] 画质切换失败:', err, '来源:', reason);
             }
@@ -2833,60 +3200,19 @@
       return false;
     };
 
-    // 试用后再补一次画质请求
-    const scheduleReUnlockAfterTrial = () => {
-      requestTargetQuality('reunlock-immediate');
-      startQualityDropWatcher();
-      if (reUnlockTimerId) clearTimeout(reUnlockTimerId);
-      reUnlockTimerId = originSetTimeout.call(unsafeWindow, () => {
-        requestTargetQuality('reunlock-after-trial');
-        startQualityDropWatcher();
-      }, CONFIG.RE_UNLOCK_DELAY);
-    };
-
-    // 画质掉回低时自动拔高
-    const startQualityDropWatcher = () => {
-      if (qualityDropWatcherStarted) return;
-      qualityDropWatcherStarted = true;
-
-      originSetInterval.call(unsafeWindow, () => {
-        try {
-          const cur = unsafeWindow.player?.getCurrentQuality?.();
-          const supported = unsafeWindow.player?.getSupportedQualityList?.();
-          const target = TARGET_QUALITY();
-          if (cur != null && supported?.includes(target) && cur !== target) {
-            requestTargetQuality('drop-watch');
-          }
-        } catch (err) {}
-      }, CONFIG.RE_UNLOCK_INTERVAL);
-
-      try {
-        const player = unsafeWindow.player;
-        const media = player?.mediaElement?.();
-        if (media && typeof media.addEventListener === 'function') {
-          media.addEventListener('media_qualitychange' in media ? 'media_qualitychange' : 'qualitychange', () => {
-            try {
-              const cur = player?.getCurrentQuality?.();
-              const target = TARGET_QUALITY();
-              if (cur != null && cur !== target) requestTargetQuality('qualitychange-event');
-            } catch (err) {}
-          });
-        }
-      } catch (err) {}
-    };
-
-    // 使用 MutationObserver 而不是 setInterval 来监听按钮出现，性能更好
+    // 同时处理首次加载、试用到期掉档和 SPA 切换后重建的播放器。
     const observeTrialButton = () => {
-      const observer = new MutationObserver(() => {
+      const checkTrialButton = () => {
+        if (pendingTrialClick || !canActOnQuality()) return;
         const btn = document.querySelector('.bpx-player-toast-confirm-login');
-        if (!btn) return;
-        if (btn.dataset.clicked) return;
-        btn.dataset.clicked = 'true';
+        if (!btn || clickedTrialButtons.has(btn)) { requestTargetQuality('trial-drop-watch'); return; }
+        pendingTrialClick = true;
 
         setTimeout(() => {
-          btn.click();
-          scheduleReUnlockAfterTrial();
-          startQualityDropWatcher();
+          pendingTrialClick = false;
+          if (!btn.isConnected || !canActOnQuality()) return;
+          lastQualityActionAt = Date.now();
+          try { btn.click(); clickedTrialButtons.add(btn); } catch (e) { return; }
 
           if (options.isWaitUntilHighQualityLoaded && unsafeWindow.player?.mediaElement) {
             const media = unsafeWindow.player.mediaElement();
@@ -2895,30 +3221,30 @@
               unsafeWindow.__BFQ_ALLOW_INTERNAL_PAUSE__?.();
               media.pause();
             }
+            let resumed = false;
+            const resumeAfterSwitch = () => {
+              if (resumed) return;
+              resumed = true;
+              clearInterval(checkToast);
+              if (wasPlaying && media.isConnected && !media.ended && media.paused) {
+                Promise.resolve(media.play()).catch(() => {});
+              }
+            };
             const checkToast = setInterval(() => {
               const toastTexts = document.querySelectorAll('.bpx-player-toast-text');
-              if ([...toastTexts].some(el => el.textContent.endsWith('试用中'))) {
-                if (wasPlaying) {
-                  media.play().then(() => {
-                    try {
-                      if (media.muted && media.volume === 0) { /* keep */ }
-                      else if (media.muted) { media.muted = false; }
-                    } catch (e) {}
-                  }).catch(() => {});
-                }
-                clearInterval(checkToast);
-                requestTargetQuality('trial-toast-detected');
+              if ([...toastTexts].some(el => el.textContent.endsWith('试用中')) || getKnownQualityState() === 'high') {
+                resumeAfterSwitch();
               }
             }, CONFIG.TOAST_CHECK_INTERVAL);
-            setTimeout(() => clearInterval(checkToast), 10000);
+            setTimeout(resumeAfterSwitch, 10000);
           }
-
-          setTimeout(() => requestTargetQuality('trial-button'), CONFIG.QUALITY_SWITCH_DELAY);
-          setTimeout(() => delete btn.dataset.clicked, 2000);
         }, CONFIG.BUTTON_CLICK_DELAY);
-      });
+      };
 
+      const observer = new MutationObserver(checkTrialButton);
       observer.observe(document.body, { childList: true, subtree: true });
+      checkTrialButton();
+      setInterval(checkTrialButton, 2000);
     };
 
     if (document.body) observeTrialButton();
@@ -2933,7 +3259,7 @@
   /* 倍速控制模块（参考 polywock/globalSpeed 的 GhostMode：原型级 playbackRate setter 拦截 + 校验回写，强制绕过站点自定义 setter）
      MIT License, Copyright (c) polywock — 仅借鉴核心兼容机制，缩窄到 B 站 media 元素 */
   function installPlaybackRateController() {
-    const isVideoPage = PAGE_RE.video.test(location.href) || PAGE_RE.festival.test(location.href) || PAGE_RE.list.test(location.href);
+    const isVideoPage = isPlaybackPage();
     const isLivePage = PAGE_RE.live.test(location.href);
 
     const proto = (unsafeWindow.HTMLMediaElement || HTMLMediaElement).prototype;
@@ -2966,8 +3292,9 @@
         const n = Number(v);
         if (!Number.isFinite(n) || n <= 0) return ogDesc.set.call(this, v);
         clipsTargetRate.set(this, n);
-        ogDesc.set.call(this, n);
-        if (Math.abs(ogDesc.get.call(this) - n) > 0.001) ogDesc.set.call(this, n);
+        const target = holdRateActive && this === holdRateMedia ? options.holdPlaybackRate : n;
+        ogDesc.set.call(this, target);
+        if (Math.abs(ogDesc.get.call(this) - target) > 0.001) ogDesc.set.call(this, target);
       },
     });
 
@@ -3009,7 +3336,7 @@
     }, true);
 
     /* ===== 倍速按钮（播放器原生右侧控制栏） ===== */
-    GM_addStyle(`
+    addStyle(`
 #bfq-speed-control{position:relative;display:flex;align-items:center;align-self:stretch;height:100%;flex:0 0 auto}
 #bfq-speed-btn{display:flex;align-items:center;justify-content:center;gap:4px;padding:0 8px;height:100%;min-width:48px;color:#fff;cursor:pointer;font-size:13px;user-select:none;white-space:nowrap;opacity:.9;transition:opacity .2s}
 #bfq-speed-btn:hover{opacity:1}
@@ -3450,7 +3777,19 @@
   }
 
   /* ========== 4. 设置面板 ========== */
-  GM_addStyle(`
+  function installSettingsPanel() {
+    let panel = null;
+    let pendingOpen = false;
+    const openPanel = () => {
+      if (!panel || !document.body) {
+        pendingOpen = true;
+        return;
+      }
+      if (!panel.isConnected) document.body.appendChild(panel);
+      panel.style.display = 'flex';
+    };
+    GM_registerMenuCommand('🎬 画质设置', openPanel);
+    const panelStyle = `
 #qp-panel{position:fixed;inset:0;z-index:999999;display:none;place-items:center;background:rgba(0,0,0,.6);backdrop-filter:blur(2px)}
 .qp-wrapper{width:90%;max-width:420px;padding:20px;background:#fff;border-radius:12px;box-shadow:0 4px 20px rgba(0,0,0,.3);display:flex;flex-direction:column;gap:16px;font-size:14px;font-family:sans-serif}
 .qp-title{margin:0 0 8px;font-size:22px;font-weight:600;color:#333;border-bottom:2px solid #00aeec;padding-bottom:8px}
@@ -3465,11 +3804,20 @@ select:hover{border-color:#00aeec}
 .qp-close-btn{padding:10px;background:#00aeec;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:14px;font-weight:600;transition:background .2s}
 .qp-close-btn:hover{background:#0098d1}
 .qp-section-divider{height:1px;background:#e0e0e0;margin:8px 0}
-`);
+`;
+    const addPanelStyle = () => {
+      if (document.getElementById('bfq-settings-style')) return;
+      const style = document.createElement('style');
+      style.id = 'bfq-settings-style';
+      style.textContent = panelStyle;
+      (document.head || document.documentElement).appendChild(style);
+    };
+    if (document.head || document.documentElement) addPanelStyle();
+    else document.addEventListener('DOMContentLoaded', addPanelStyle, { once: true });
 
-  const panel = document.createElement('div');
-  panel.id = 'qp-panel';
-  panel.innerHTML = `
+    panel = document.createElement('div');
+    panel.id = 'qp-panel';
+    panel.innerHTML = `
     <div class="qp-wrapper">
       <div class="qp-title">🎬 画质设置</div>
       <div class="qp-row">
@@ -3504,102 +3852,108 @@ select:hover{border-color:#00aeec}
       <div class="qp-section-divider"></div>
       <div class="qp-title">🛡️ 解锁模式</div>
       <div class="qp-row">
-        <span class="qp-label">协议级解锁（推荐·无副作用）</span>
+        <span class="qp-label">协议级解锁（关闭后使用无限试用）</span>
         <span class="switch" data-key="enableProtocolUnlock" data-status="${options.enableProtocolUnlock ? 'on' : 'off'}"></span>
       </div>
-      <button class="qp-close-btn" onclick="this.parentElement.parentElement.style.display='none'">✓ 保存并关闭</button>
+      <button class="qp-close-btn" type="button">✓ 保存并关闭</button>
     </div>`;
-  
-  // 等待 body 加载完成再添加面板
-  const addPanel = () => {
+
+    // 等待 body 加载完成再添加面板
+    const addPanel = () => {
+      if (panel.isConnected) return;
+      if (document.body) {
+        document.body.appendChild(panel);
+        if (pendingOpen) { pendingOpen = false; openPanel(); }
+      } else {
+        document.addEventListener('DOMContentLoaded', addPanel, { once: true });
+      }
+    };
+    addPanel();
+
+    /* 注册 GM 菜单 & 播放器入口 */
+    let settingsEntry = null;
+    const addSettingsEntry = () => {
+      if (settingsEntry?.isConnected) return;
+
+      const others = document.querySelector('.bpx-player-ctrl-setting-others-content');
+      if (!others) return;
+
+      settingsEntry = document.createElement('div');
+      settingsEntry.textContent = '🎬 脚本设置 >';
+      settingsEntry.style.cssText = 'cursor:pointer;height:20px;line-height:20px;padding:4px 8px;transition:background .2s';
+      settingsEntry.onmouseenter = () => { settingsEntry.style.background = 'rgba(0,174,236,0.1)'; };
+      settingsEntry.onmouseleave = () => { settingsEntry.style.background = ''; };
+      settingsEntry.onclick = openPanel;
+      others.appendChild(settingsEntry);
+    };
+
+    let entryMountTimer = null;
+    const scheduleSettingsEntry = () => {
+      if (settingsEntry?.isConnected || entryMountTimer) return;
+      entryMountTimer = setTimeout(() => {
+        entryMountTimer = null;
+        addSettingsEntry();
+      }, 100);
+    };
+    const settingsObserver = new MutationObserver(scheduleSettingsEntry);
+
+    const startObserving = () => {
+      addPanel();
+      addSettingsEntry();
+      settingsObserver.observe(document.body, { childList: true, subtree: true });
+    };
+
     if (document.body) {
-      document.body.appendChild(panel);
+      startObserving();
     } else {
-      document.addEventListener('DOMContentLoaded', () => document.body.appendChild(panel));
+      document.addEventListener('DOMContentLoaded', startObserving, { once: true });
     }
-  };
-  addPanel();
 
-  /* 注册 GM 菜单 & 播放器入口 */
-  GM_registerMenuCommand('🎬 画质设置', () => (panel.style.display = 'flex'));
+    /* 事件绑定：即时存储 */
+    panel.querySelector('.qp-close-btn').addEventListener('click', () => { panel.style.display = 'none'; });
+    panel.querySelectorAll('[data-key]').forEach(el => {
+      if (el.tagName === 'SELECT') {
+        el.onchange = e => {
+          const value = e.target.value;
+          options.preferQuality = value;
+          GM_setValue(el.dataset.key, value);
+        };
+      } else {
+        el.onclick = () => {
+          const newStatus = el.dataset.status === 'on' ? 'off' : 'on';
+          el.dataset.status = newStatus;
+          const isOn = newStatus === 'on';
+          const key = el.dataset.key;
 
-  let entryAdded = false;
-  const addSettingsEntry = () => {
-    if (entryAdded) return;
-    
-    const others = document.querySelector('.bpx-player-ctrl-setting-others-content');
-    if (!others) return;
-    
-    const entry = document.createElement('div');
-    entry.textContent = '🎬 脚本设置 >';
-    entry.style.cssText = 'cursor:pointer;height:20px;line-height:20px;padding:4px 8px;transition:background .2s';
-    entry.onmouseenter = () => { entry.style.background = 'rgba(0,174,236,0.1)'; };
-    entry.onmouseleave = () => { entry.style.background = ''; };
-    entry.onclick = () => { panel.style.display = 'flex'; };
-    others.appendChild(entry);
-    entryAdded = true;
-  };
-  
-  const settingsObserver = new MutationObserver(() => {
-    if (!entryAdded) addSettingsEntry();
-  });
-  
-  const startObserving = () => {
-    const settingsPanel = document.querySelector('.bpx-player-ctrl-setting');
-    if (settingsPanel) {
-      settingsObserver.observe(settingsPanel, { childList: true, subtree: true });
-    }
-  };
-  
-  if (document.body) {
-    startObserving();
-  } else {
-    document.addEventListener('DOMContentLoaded', startObserving);
+          if (key === 'isWaitUntilHighQualityLoaded') {
+            options.isWaitUntilHighQualityLoaded = isOn;
+          } else if (key === 'enableCommentUnlock') {
+            options.enableCommentUnlock = isOn;
+          } else if (key === 'enableReplyPagination') {
+            options.enableReplyPagination = isOn;
+          } else if (key === 'enableLiveAreaUnlock') {
+            options.enableLiveAreaUnlock = isOn;
+          } else if (key === 'enableProtocolUnlock') {
+            options.enableProtocolUnlock = isOn;
+          }
+
+          GM_setValue(key, isOn);
+        };
+      }
+    });
+
+    // 支持 ESC 键关闭面板
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && panel.style.display === 'flex') {
+        panel.style.display = 'none';
+      }
+    });
+
+    // 点击背景关闭面板
+    panel.addEventListener('click', (e) => {
+      if (e.target === panel) {
+        panel.style.display = 'none';
+      }
+    });
   }
-
-  /* 事件绑定：即时存储 */
-  panel.querySelectorAll('[data-key]').forEach(el => {
-    if (el.tagName === 'SELECT') {
-      el.onchange = e => {
-        const value = e.target.value;
-        options.preferQuality = value;
-        GM_setValue(el.dataset.key, value);
-      };
-    } else {
-      el.onclick = () => {
-        const newStatus = el.dataset.status === 'on' ? 'off' : 'on';
-        el.dataset.status = newStatus;
-        const isOn = newStatus === 'on';
-        const key = el.dataset.key;
-
-        if (key === 'isWaitUntilHighQualityLoaded') {
-          options.isWaitUntilHighQualityLoaded = isOn;
-        } else if (key === 'enableCommentUnlock') {
-          options.enableCommentUnlock = isOn;
-        } else if (key === 'enableReplyPagination') {
-          options.enableReplyPagination = isOn;
-        } else if (key === 'enableLiveAreaUnlock') {
-          options.enableLiveAreaUnlock = isOn;
-        } else if (key === 'enableProtocolUnlock') {
-          options.enableProtocolUnlock = isOn;
-        }
-        
-        GM_setValue(key, isOn);
-      };
-    }
-  });
-  
-  // 支持 ESC 键关闭面板
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && panel.style.display === 'flex') {
-      panel.style.display = 'none';
-    }
-  });
-  
-  // 点击背景关闭面板
-  panel.addEventListener('click', (e) => {
-    if (e.target === panel) {
-      panel.style.display = 'none';
-    }
-  });
 })();
