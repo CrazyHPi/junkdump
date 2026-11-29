@@ -50,6 +50,9 @@
 (async function () {
   'use strict';
 
+  // 用于确认当前运行的是哪一版（控制台应能看到这一行）
+  console.log('[Bilibili脚本] build local-2026-11-30.3 启动（v5.0.0-alpha.5 + 画质可达目标修复）');
+
   // 最早保存原生 fetch，避免后续自劫持互相递归
   const nativePageFetch = (unsafeWindow.fetch || fetch).bind(unsafeWindow);
 
@@ -373,6 +376,10 @@
       const target = getEffectiveTargetQn();
       const player = unsafeWindow.player;
       if (!player) return false;
+      try {
+        const nowQn = getCurrentPlayerQuality(player);
+        if (nowQn != null && nowQn >= target) return true; // 已是可达最高档，别再重复切/重载
+      } catch (e) {}
 
       // 部分版本优先 setQuality
       if (typeof player.setQuality === 'function') {
@@ -456,6 +463,8 @@
   function scheduleForceQuality(times = 12, gap = 500) {
     let n = 0;
     const tick = () => {
+      const cur = getCurrentPlayerQuality(unsafeWindow.player);
+      if (cur != null && cur >= getEffectiveTargetQn()) return; // 已达标，停止后续重试
       forcePlayerTargetQuality('retry-' + n);
       n += 1;
       if (n < times) setTimeout(tick, gap);
@@ -673,8 +682,9 @@
       const key = getCurrentVideoKey();
       const path = location.pathname;
       const href = location.href;
-      // path/href 变了，或 aid/cid 变了，都算切片
-      const pathChanged = path !== lastPath || href !== lastHref;
+      // 只认「路径变化」或 aid/cid 变化；忽略 ?t=、#锚点 这类查询参数变化，
+      // 避免快进/快退时 B 站更新 URL 被误判成切换视频，从而清空 playinfo 再重签导致卡顿
+      const pathChanged = path !== lastPath;
       const keyChanged = key && key !== lastVideoKey;
       if (!pathChanged && !keyChanged) return;
       lastPath = path;
@@ -730,6 +740,8 @@
 
     let dropStarted = false;
     let lastRefetchAt = 0;
+    let lastSeenQn = null;
+    let stuckRounds = 0;
     const startDropWatcher = () => {
       if (dropStarted) return;
       dropStarted = true;
@@ -740,18 +752,33 @@
           const cur = getCurrentPlayerQuality(player);
           const supported = getSupportedQualityValues(player);
           if (cur == null) return;
+          // 暂停 / 跳转中不切档：此时切换容易失败并反复重载，表现为「暂停或快进快退后卡顿/刷日志」
+          const media = player?.mediaElement?.();
+          if (!media || media.paused || media.seeking || media.readyState < 2) return;
 
           // 菜单已有 1080 但当前仍是 360：说明流未真正切档
           const stuckLow = cur < target;
           const menuHasTarget = Array.isArray(supported) && supported.includes(target);
 
           if (stuckLow) {
+            if (cur === lastSeenQn) stuckRounds += 1; else { lastSeenQn = cur; stuckRounds = 0; }
+            // 连续多轮都提不上去：认定这就是实际上限，记录并停止重试（避免反复重签/重切造成卡顿）
+            if (stuckRounds >= 3) {
+              if (_learnedCapQn !== cur) {
+                _learnedCapQn = cur;
+                console.log('[Bilibili脚本] 连续 ' + stuckRounds + ' 轮无法提升画质，按实际上限 qn=' + cur + ' (' + qnName(cur) + ') 播放，停止重试');
+              }
+              return;
+            }
             forcePlayerTargetQuality(menuHasTarget ? 'drop-exact' : 'drop-watch');
             // 持续卡低档时主动重签 playurl（节流）
             if (Date.now() - lastRefetchAt > 5000 && options.enableProtocolUnlock) {
               lastRefetchAt = Date.now();
               proactiveRefetchPlayurl('drop-stuck');
             }
+          } else {
+            stuckRounds = 0;
+            lastSeenQn = cur;
           }
         } catch (e) {}
       }, CONFIG.RE_UNLOCK_INTERVAL);
@@ -1334,10 +1361,10 @@
       recordVideoMaxQn(json, requestKey);
       if (requestKey) _playinfoKey = requestKey;
       patchPlayerProfileQuality();
-      const _eff = getEffectiveTargetQn();
-      if (_eff < getTargetQn() && _videoMaxKey && _effectiveWarnKey !== _videoMaxKey) {
+      if (_videoMaxKey && _effectiveWarnKey !== _videoMaxKey) {
         _effectiveWarnKey = _videoMaxKey;
-        console.log('[Bilibili脚本] 该视频最高仅 ' + qnName(_videoMaxQn) + '，按最高可用档切换（偏好 ' + qnName(getTargetQn()) + '）');
+        const _eff = getEffectiveTargetQn();
+        console.log('[Bilibili脚本] 视频最高可用画质 qn=' + _videoMaxQn + ' (' + qnName(_videoMaxQn) + ')，切换目标 qn=' + _eff + ' (' + qnName(_eff) + ')');
       }
       _playinfoWriteAllow = true;
       _playinfoCache = json;
@@ -1390,6 +1417,7 @@
   let _videoMaxQn = 0;
   let _videoMaxKey = '';
   let _effectiveWarnKey = '';
+  let _learnedCapQn = 0; // 连续多轮都切不上去时学到的「实际上限」，用于停止无意义重试
   const QN_TO_NAME = { 16: '360P', 32: '480P', 64: '720P', 74: '720P60', 80: '1080P', 112: '1080P+', 116: '1080P60', 120: '4K', 125: 'HDR', 126: '杜比', 127: '8K' };
   const qnName = (qn) => QN_TO_NAME[qn] || (qn ? qn + 'P档' : '未知');
 
@@ -1400,14 +1428,14 @@
       if (!d) return _videoMaxQn;
       const dashMax = Array.isArray(d.dash?.video) && d.dash.video.length
         ? Math.max(...d.dash.video.map(v => Number(v.id) || 0)) : 0;
-      const acceptMax = Array.isArray(d.accept_quality) && d.accept_quality.length
-        ? Math.max(...d.accept_quality.map(Number).filter(Number.isFinite)) : 0;
+      const durlMax = Array.isArray(d.durl) && d.durl.length
+        ? Math.max(Number(d.quality) || 0, ...d.durl.map(x => Number(x.quality) || 0)) : 0;
       const formatMax = Array.isArray(d.support_formats) && d.support_formats.length
         ? Math.max(...d.support_formats.map(f => Number(f?.quality) || 0)) : 0;
-      // dash 存在时以实际流/格式表为准，避免个别响应把 data.quality 回显成请求值（如请求 80 但只给 64）
-      const declared = dashMax > 0
-        ? Math.max(dashMax, acceptMax, formatMax)
-        : Math.max(acceptMax, formatMax, Number(d.quality) || 0);
+      // 关键：只把「实际下发、可播放的流」当作可达上限。
+      // accept_quality / support_formats 经常把需要登录/会员的高档也列出来，不能当作视频真实上限，
+      // 否则 480/720 视频会被误判成「能切 1080」，从而反复重签、反复切档导致卡顿。
+      const declared = dashMax > 0 ? dashMax : (durlMax > 0 ? durlMax : formatMax);
       if (declared > 0) {
         _videoMaxQn = Math.max(_videoMaxQn || 0, declared);
         _videoMaxKey = requestKey || _videoMaxKey;
@@ -1420,6 +1448,7 @@
     _videoMaxQn = 0;
     _videoMaxKey = '';
     _effectiveWarnKey = '';
+    _learnedCapQn = 0;
   }
 
   // 拿不到 playurl 时的兜底：播放器支持列表里的最高档
@@ -1433,7 +1462,9 @@
   function getEffectiveTargetQn() {
     const pref = getTargetQn();
     const max = getVideoMaxQn();
-    return max > 0 ? Math.min(pref, max) : pref;
+    let target = max > 0 ? Math.min(pref, max) : pref;
+    if (_learnedCapQn > 0 && _learnedCapQn < target) target = _learnedCapQn;
+    return target;
   }
 
   async function buildPlayurlUrl(rawUrl, useTryLook = true) {
