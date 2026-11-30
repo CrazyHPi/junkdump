@@ -18,6 +18,7 @@ import re
 import sys
 import urllib.request
 import zipfile
+from datetime import datetime
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -28,7 +29,10 @@ DEFAULT_VERSIONS = ["1.12.2"]
 
 # 固定某些 build（不跟随 maven 最新），格式: {mc: {artifact: version}}
 PINNED_BUILDS = {
-    "1.12.2": {"feather": "1.12.2+build.28"},
+    "1.12.2": {
+        "feather": "1.12.2+build.28",       # feather gen1
+        "feather-gen2": "1.12.2+build.2",   # feather gen2（项目 pin feather_build=2）
+    },
 }
 
 
@@ -174,17 +178,20 @@ def main(argv):
         # ---------- MCP: names (fields/methods/params.csv) ----------
         # 优先 stable 通道，其次 snapshot
         mcp_zip = None
+        mcp_names_ver = None
         stable = mcp_stable_for(mc)
         if stable:
             key, build = stable
-            ver = "%s-%s" % (build, key)
+            mcp_names_ver = "%s-%s" % (build, key)
+            ver = mcp_names_ver
             mcp_url = "%s/mcp_stable/%s/mcp_stable-%s.zip" % (FORGE, ver, ver)
             mcp_zip = fetch_to(mcp_url, os.path.join(raw, "mcp_stable-%s.zip" % ver))
         else:
             snap = mcp_snapshot_for(mc)
             if snap:
                 key, snapshot = snap
-                ver = "%s-%s" % (snapshot, key)
+                mcp_names_ver = "%s-%s" % (snapshot, key)
+                ver = mcp_names_ver
                 mcp_url = "%s/mcp_snapshot/%s/mcp_snapshot-%s.zip" % (FORGE, ver, ver)
                 mcp_zip = fetch_to(mcp_url, os.path.join(raw, "mcp_snapshot-%s.zip" % ver))
             else:
@@ -223,6 +230,22 @@ def main(argv):
                 with open(p, "r", encoding="utf-8", errors="replace") as f:
                     lines = f.read().splitlines()
                 print("  %-34s %d 行, 首行: %s" % (name, len(lines), lines[0][:60] if lines else ""))
+
+        # ---------- 记录来源版本（供 query.py build 写进索引元信息） ----------
+        manifest = {
+            "mc": mc,
+            "calamus_gen1": "%s:v2" % mc,
+            "calamus_gen2": "%s:v2" % mc,
+            "feather_gen1": f1_ver,
+            "feather_gen2": f2_ver,
+            "mcp_srg": mc,
+            "mcp_names": mcp_names_ver,
+            "fetched": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        }
+        os.makedirs(ext, exist_ok=True)
+        with open(os.path.join(ext, "manifest.json"), "w", encoding="utf-8", newline="\n") as f:
+            json.dump(manifest, f, indent=2, ensure_ascii=False)
+        print("  manifest -> extracted/%s/manifest.json" % mc)
 
         print()
 

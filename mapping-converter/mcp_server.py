@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-MCP（Model Context Protocol）服务器：把 mapping 对照查询暴露给 LLM。
+MCP（Model Context Protocol）服务器：Minecraft 1.12.2 的 MCP ↔ Feather mapping 转换查找。
+服务名 Minecraft-mapping-lookup；把六套命名空间（obf / mcp / inter1 / feather1 / inter2 / feather2）的对照查询暴露给 LLM。
 
 传输：stdio + newline-delimited JSON-RPC 2.0（MCP 标准），不依赖任何第三方库。
 数据：out/<mc>/index.js（由 query.py build 生成），与 CLI、网页共用同一份索引，
@@ -34,12 +35,29 @@ if HERE not in sys.path:
 from convert import remap_desc  # noqa: E402
 from query import (  # noqa: E402
     M_DESC, M_F1, M_F2, M_I1, M_I2, M_NAMED, M_OBF, M_SRG,
-    NS, load_index, name_score, search,
+    NS, SLOT_NS, load_index, name_score, search,
 )
 
-SERVER_NAME = "mapping-lookup"
-SERVER_VERSION = "1.0.0"
+SERVER_NAME = "Minecraft-mapping-lookup"
+SERVER_TITLE = "Minecraft 1.12.2 Mapping Lookup (MCP ↔ Feather)"
+SERVER_VERSION = "1.1.0"
 PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"]
+
+INSTRUCTIONS = (
+    "Minecraft 1.12.2 mapping（映射名）对照与转换服务：MCP ↔ Feather ↔ intermediary ↔ 混淆名（official）。"
+    "只要在 Minecraft 1.12.2 的 mod / mixin / 反编译代码里遇到名字对不上、需要确认某个类/方法/字段在不同 mapping 下叫什么，"
+    "请优先调用本服务，不要凭记忆猜测名字。\n\n"
+    "典型场景：写 mixin 不确定目标方法/字段在 Feather（或 MCP）里的名字；看到 func_xxx / field_xxx / m_xxx / f_xxx / 混淆名想知道可读名；"
+    "需要把 MCP 名翻成 Feather 名或反向；需要重写 JVM 描述符里的类名；怀疑映射版本不一致。\n\n"
+    "推荐顺序：mapping_search（六套命名空间搜类/字段/方法）→ mapping_class 或 mapping_member（看完整名字表）→ "
+    "mapping_convert（跨命名空间翻译）→ mapping_descriptor（重写描述符类名）；mapping_stats 查版本、规模与来源。\n\n"
+    "命名空间：obf（official/混淆）、mcp（MCP 可读名）、inter1/feather1（gen1）、inter2/feather2（gen2）。"
+    "成员 names 对象含独立的 srg（func_/field_ 稳定名）与 mcp（可读名）两个 key。\n\n"
+    "数据：Minecraft 1.12.2；MCP stable 39-1.12 + joined.srg；calamus-intermediary gen1/gen2；"
+    "feather gen1 build.28、gen2 build.2（与项目 feather_build=2 对齐）。\n\n"
+    "限制：方法按 (owner, name, desc) 精确对齐，不做仅名字兜底；同一 SRG 覆写族的 named 名已跨类回填到具体类，"
+    "但 intermediary 不跨类回填，继承/覆写成员的 intermediary 可能为空；mixin 目标若查不到可改查父类/接口声明，或换 mapping_search。"
+)
 
 LABEL = ["obf", "mcp", "intermediary1", "feather1", "intermediary2", "feather2"]
 # 类列号(0..5) -> 成员元组槽位；mcp 列对应成员元组里的 srg(1)/named(2) 两个槽
@@ -52,6 +70,24 @@ def member_value(e, ns_idx):
     if ns_idx == 1:
         return e[M_NAMED] or e[M_SRG]
     return e[MEMBER_SLOT[ns_idx]]
+
+
+NAME_KEYS = ["obf", "srg", "mcp", "inter1", "feather1", "inter2", "feather2"]
+SLOT_LABEL = ["obf", "srg", "mcp", "inter1", "feather1", "inter2", "feather2"]
+
+
+def member_names(e):
+    """按 key 组装成员名字（含 srg），不要用 dict(zip(NS, e[:7])) —— 那会把从
+    inter1 起的列整体右移并丢掉真正的 feather2。"""
+    return {
+        "obf": e[M_OBF],
+        "srg": e[M_SRG],
+        "mcp": e[M_NAMED] or e[M_SRG],
+        "inter1": e[M_I1],
+        "feather1": e[M_F1],
+        "inter2": e[M_I2],
+        "feather2": e[M_F2],
+    }
 
 
 class RpcError(Exception):
@@ -70,7 +106,9 @@ NS_ALIAS = {
 
 NOTES = (
     "official(混淆) 名是唯一稳定键；描述符在索引里统一归一化到 official 空间；"
-    "方法只按 (owner, name, desc) 精确对齐，不做仅名字兜底。"
+    "成员名字同时给出 srg（func_/field_ 稳定名）与 mcp（人类可读名）两个 key。"
+    "方法只按 (owner, name, desc) 精确对齐，不做仅名字兜底；"
+    "同一 SRG 覆写族的 named 名会跨类回填到具体类。"
     "Feather gen1 与 gen2 对 800 个匿名内部类命名不同，两列分开看，不要混用。"
     "tiny 不含继承关系，本工具不提供父类/接口。"
 )
@@ -231,6 +269,13 @@ def render_member(ds, e, kind, owner_names, desc_ns):
     return "\n".join(lines)
 
 
+def member_record(ds, e, kind, owner_names, desc_ns):
+    rec = {"kind": kind, "owner": dict(zip(NS, owner_names)), "names": member_names(e)}
+    if kind == "method" and e[M_DESC]:
+        rec["descriptor"] = ds.desc_to(e[M_DESC], desc_ns)
+    return rec
+
+
 # --------------------------------------------------------------------------
 # 工具实现
 # --------------------------------------------------------------------------
@@ -266,7 +311,10 @@ def tool_search(srv, args):
             lines.append("%d. [class] %s" % (idx, names[1] or names[5] or names[3] or names[0]))
             lines.append("   obf=%s  mcp=%s  feather1=%s  feather2=%s" % (
                 names[0], names[1] or "—", names[3] or "—", names[5] or "—"))
-            structured.append({"kind": "class", "names": dict(zip(NS, names))})
+            matched_cls = ({"namespace": NS[name_i], "name": names[name_i]}
+                           if name_i is not None else None)
+            structured.append({"kind": "class", "names": dict(zip(NS, names)),
+                               "matched": matched_cls})
         else:
             kind_label = "field" if k == 1 else "method"
             owner = names[1] or names[5] or names[0]
@@ -276,7 +324,10 @@ def tool_search(srv, args):
             lines.append("   obf=%s  mcp=%s  feather1=%s  feather2=%s" % (
                 e[M_OBF] or "—", e[M_NAMED] or e[M_SRG] or "—", e[M_F1] or "—", e[M_F2] or "—"))
             structured.append({"kind": kind_label, "owner": dict(zip(NS, names)),
-                               "names": dict(zip(NS, e[:7])), "desc": e[M_DESC]})
+                               "names": member_names(e), "desc": e[M_DESC],
+                               "matched": {"namespace": NS[SLOT_NS[name_i]],
+                                           "slot": SLOT_LABEL[name_i],
+                                           "name": e[name_i]}})
     if len(hits) >= limit:
         lines.append("（只显示前 %d 条，可用 limit 调大，最多 50）" % limit)
     return ("\n".join(lines), {"hits": structured})
@@ -304,8 +355,28 @@ def tool_class(srv, args):
         desc_ns=desc_ns,
     )
     names, fields, methods = ds.classes[ci]
-    return (text, {"names": dict(zip(NS, names)),
-                   "fields": len(fields), "methods": len(methods)})
+    include_members = args.get("include_members", True) is not False
+    member_kind = (args.get("member_kind") or "all")
+    member_limit = max(1, min(300, int(args.get("member_limit") or 40)))
+    structured = {"names": dict(zip(NS, names)),
+                  "fields": len(fields), "methods": len(methods)}
+    if include_members:
+        members = []
+        shown_f = shown_m = 0
+        if member_kind in ("all", "field"):
+            for e in fields[:member_limit]:
+                members.append(member_record(ds, e, "field", names, desc_ns))
+            shown_f = len(fields[:member_limit])
+        if member_kind in ("all", "method"):
+            for e in methods[:member_limit]:
+                members.append(member_record(ds, e, "method", names, desc_ns))
+            shown_m = len(methods[:member_limit])
+        structured["members"] = members
+        structured["member_kind"] = member_kind
+        structured["member_limit"] = member_limit
+        structured["truncated"] = {"fields": len(fields) - shown_f,
+                                   "methods": len(methods) - shown_m}
+    return (text, structured)
 
 
 def tool_member(srv, args):
@@ -345,7 +416,7 @@ def tool_member(srv, args):
         lines.append("")
         lines.append(render_member(ds, e, kind_name, names, desc_ns))
         structured.append({"kind": kind_name, "owner": dict(zip(NS, names)),
-                           "names": dict(zip(NS, e[:7])), "desc": e[M_DESC]})
+                           "names": member_names(e), "desc": e[M_DESC]})
     return ("\n".join(lines), {"members": structured})
 
 
@@ -415,7 +486,7 @@ def tool_convert(srv, args):
             dst, target or "（该命名空间没有这个名字）"))
         lines.append(render_member(ds, e, kind_name, names, 5))
         structured.append({"kind": kind_name, "owner": dict(zip(NS, names)),
-                           "names": dict(zip(NS, e[:7])), "target": target})
+                           "names": member_names(e), "target": target})
     return ("\n".join(lines), {"matches": structured})
 
 
@@ -459,9 +530,16 @@ def tool_stats(srv, args):
     for v in versions:
         ds = srv.dataset(v)
         c = ds.index["counts"]
+        prov = ds.index.get("provenance") or {}
         lines.append("%s: %d 类 / %d 字段 / %d 方法（构建于 %s）" % (
             v, c["classes"], c["fields"], c["methods"], ds.index.get("built", "?")))
-        structured["versions"].append({"version": v, "counts": c, "built": ds.index.get("built")})
+        lines.append("  来源：feather gen1=%s, feather gen2=%s, calamus gen1=%s, calamus gen2=%s, mcp srg=%s, mcp names=%s" % (
+            prov.get("feather_gen1") or "?", prov.get("feather_gen2") or "?",
+            prov.get("calamus_gen1") or "?", prov.get("calamus_gen2") or "?",
+            prov.get("mcp_srg") or "?", prov.get("mcp_names") or "?"))
+        structured["versions"].append({"version": v, "counts": c,
+                                       "built": ds.index.get("built"),
+                                       "provenance": prov})
     lines.append("")
     lines.append("命名空间：" + ", ".join(LABEL))
     lines.append("说明：" + NOTES)
@@ -487,7 +565,7 @@ TOOLS = [
     {
         "name": "mapping_search",
         "description": (
-            "在 MCP / Feather gen1 / Feather gen2 / intermediary / 混淆名 六套命名空间里搜索类、字段、方法。"
+            "Minecraft 1.12.2 里遇到 mapping 名字差异时优先用它：在 MCP / Feather gen1 / Feather gen2 / intermediary / 混淆名 六套命名空间里搜索类、字段、方法。"
             "返回每条命中的各命名空间名字。适合「这个类在另一套 mapping 里叫什么」。"
         ),
         "inputSchema": {
@@ -509,7 +587,7 @@ TOOLS = [
     },
     {
         "name": "mapping_class",
-        "description": "看一个类的全部六套名字和成员表（字段/方法）。名字可以来自任意一套命名空间。",
+        "description": "看一个类在 Minecraft 1.12.2 六套 mapping 下的全部名字和成员表（字段/方法）。名字可以来自任意一套命名空间。",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -525,7 +603,7 @@ TOOLS = [
     },
     {
         "name": "mapping_member",
-        "description": "查一个字段或方法在各套命名空间里的名字。成员名可能重名，可用 owner 限定所属类。",
+        "description": "查一个字段或方法在 Minecraft 1.12.2 各套命名空间里的名字（写 mixin 时确认目标名）。成员名可能重名，可用 owner 限定所属类。",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -541,7 +619,7 @@ TOOLS = [
     },
     {
         "name": "mapping_convert",
-        "description": "把名字从一套命名空间翻译到另一套，例如 feather2 的 ClientPlayerEntity -> mcp 的 AbstractClientPlayer。类与成员都支持。",
+        "description": "把 Minecraft 1.12.2 的名字从一套命名空间翻译到另一套，例如 feather2 的 ClientPlayerEntity -> mcp 的 AbstractClientPlayer。类与成员都支持。",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -556,7 +634,7 @@ TOOLS = [
     },
     {
         "name": "mapping_descriptor",
-        "description": "把 JVM 描述符里的类名从一套命名空间重写到另一套，例如 (Lbua;D)V -> (Lnet/minecraft/.../AbstractClientPlayer;D)V。",
+        "description": "把 JVM 描述符里的类名在 Minecraft 1.12.2 各命名空间之间重写，例如 (Lbua;D)V -> (Lnet/minecraft/.../AbstractClientPlayer;D)V。",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -570,7 +648,7 @@ TOOLS = [
     },
     {
         "name": "mapping_stats",
-        "description": "列出可用的 MC 版本索引、各类数量，以及这套 mapping 的已知限制。",
+        "description": "列出可用的 Minecraft 1.12.2 版本索引、各类数量、来源 build 以及这套 mapping 的已知限制。",
         "inputSchema": {"type": "object", "properties": {}},
     },
 ]
@@ -590,12 +668,8 @@ class McpServer:
         return {
             "protocolVersion": version,
             "capabilities": {"tools": {"listChanged": False}},
-            "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
-            "instructions": (
-                "Minecraft 1.12.2 mapping 对照查询（MCP / Feather gen1 / Feather gen2 / intermediary / 混淆名）。"
-                "先 mapping_search 找实体，再 mapping_class / mapping_member 看细节，"
-                "mapping_convert 做跨命名空间翻译。"
-            ),
+            "serverInfo": {"name": SERVER_NAME, "title": SERVER_TITLE, "version": SERVER_VERSION},
+            "instructions": INSTRUCTIONS,
         }
 
     def call_tool(self, params):
@@ -653,7 +727,7 @@ def print_config(args):
     script = os.path.abspath(__file__)
     cfg = {
         "mcpServers": {
-            "mapping-lookup": {
+            "Minecraft-mapping-lookup": {
                 "command": sys.executable or "python",
                 "args": [script],
             }
@@ -677,7 +751,7 @@ def main(argv=None):
     server = McpServer(args.default_version)
     stdin = sys.stdin.buffer
     stdout = sys.stdout.buffer
-    sys.stderr.write("[mapping-lookup] MCP server started (stdio)\n")
+    sys.stderr.write("[Minecraft-mapping-lookup] MCP server started (stdio)\n")
     sys.stderr.flush()
     while True:
         line = stdin.readline()

@@ -403,6 +403,9 @@ python query.py --open           # 生成索引并用浏览器打开 viewer.html
 | inter gen2 | `calamus-intermediary-gen2` |  |
 | feather gen2 | `feather-gen2` |  |
 
+> `query.py --json` 与 MCP 的成员 `names` 对象包含 7 个 key：
+> `obf / srg / mcp / inter1 / feather1 / inter2 / feather2`；`mcp` 是可读名，`srg` 是 `func_/field_` 稳定名。
+
 ### 11.2 对齐规则（与 `convert.py` 一致）
 
 1. 类按 official 名对齐（1.12.2 实测 3344 / 3344 全部命中）
@@ -413,6 +416,9 @@ python query.py --open           # 生成索引并用浏览器打开 viewer.html
    （实现里踩过一次这个坑，症状是 5456 条方法全部「未对齐」）
 5. 两侧独有的成员都保留：MCP 有而 feather 没有的、feather 有而 MCP 没有的（如 `<init>`），
    缺失列显示 `—`
+6. **同一 SRG 覆写族的 named 名跨类回填**：SRG 对同一个覆写族（接口实现 / 父类覆写）给同一个
+   `func_/field_` 名，feather 的 named 名对整个族一致；建索引时把族里已解析的 named 补到缺失的
+   具体类条目。只补 named，不补 intermediary（后者可能每个类不同）。
 
 ### 11.3 命令行
 
@@ -504,6 +510,7 @@ dist/
 `mcp_server.py` 把查询器包成一个 **MCP（Model Context Protocol）服务器**：
 stdio 传输、**零第三方依赖**，索引和搜索逻辑直接 `import query`，
 所以命令行、网页、MCP 三边看到的对应关系完全一致。
+服务名 `Minecraft-mapping-lookup`，定位是 Minecraft 1.12.2 的 **MCP ↔ Feather mapping 转换查找**。
 
 ```bash
 python mcp_server.py --config     # 打印客户端配置片段（带本机绝对路径）
@@ -512,7 +519,7 @@ python mcp_server.py --config     # 打印客户端配置片段（带本机绝�
 ```json
 {
   "mcpServers": {
-    "mapping-lookup": {
+    "Minecraft-mapping-lookup": {
       "command": "C:\\...\\Python38\\python.exe",
       "args": ["F:\\...\\mapping-converter\\mcp_server.py"]
     }
@@ -533,6 +540,11 @@ Windows 上 `command` 建议写 python 的绝对路径。
 | `mapping_convert` | 名字跨命名空间翻译（类与成员都支持） | 「ClientPlayerEntity 对应 MCP 的哪个类」 |
 | `mapping_descriptor` | 重写 JVM 描述符里的类名 | 「`(Lbua;D)V` 换成 feather 名」 |
 | `mapping_stats` | 版本、规模、已知限制 | 「这套 mapping 有多大」 |
+
+> 成员输出里的 `names` 有 7 个 key（含独立的 `srg`）；`mapping_class` 的 `structuredContent`
+> 也会返回 `members`（受 `include_members`/`member_kind`/`member_limit` 控制）；
+> `mapping_search` 的每条命中带 `matched {namespace, slot, name}`；`mapping_stats` 会列出
+> feather / calamus / MCP 的具体 build。
 
 一次真实调用（`mapping_convert`）：
 
@@ -561,3 +573,5 @@ net/minecraft/client/entity/living/player/ClientPlayerEntity  ->  mcp: net/minec
 - 索引在进程内缓存，**重建索引后要重启服务器**
 - 默认用 `out/` 下最新的版本目录，也可以用 `--version 1.12.2` 固定
 - 工具输出对 token 友好：搜索结果每条两行，类的成员默认最多 40 条，超出会提示调大 `member_limit`
+- feather gen1 固定在 `1.12.2+build.28`、gen2 固定在 `1.12.2+build.2`（见 `fetch.py` 的 `PINNED_BUILDS`）；
+  `fetch.py` 还会写 `extracted/<mc>/manifest.json`，`query.py build` 把来源版本写进索引，`mapping_stats` 会显示

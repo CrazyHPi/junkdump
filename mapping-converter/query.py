@@ -57,6 +57,22 @@ M_OBF, M_SRG, M_NAMED, M_I1, M_F1, M_I2, M_F2, M_DESC = range(8)
 # 成员槽位 -> 命名空间下标（srg 与 named 同属 mcp 列）
 SLOT_NS = [0, 1, 1, 2, 3, 4, 5]
 
+# 成员 names 对象的 key（srg 是独立一列，不能与 mcp 混用）
+NAME_KEYS = ["obf", "srg", "mcp", "inter1", "feather1", "inter2", "feather2"]
+
+
+def member_names(e):
+    """把 8 槽成员元组组装成 names 对象（含 srg，避免按位置 zip 造成整体错位）。"""
+    return {
+        "obf": e[M_OBF],
+        "srg": e[M_SRG],
+        "mcp": e[M_NAMED] or e[M_SRG],
+        "inter1": e[M_I1],
+        "feather1": e[M_F1],
+        "inter2": e[M_I2],
+        "feather2": e[M_F2],
+    }
+
 
 # --------------------------------------------------------------------------
 # 命名空间解析
@@ -117,6 +133,45 @@ def _cal_name_map(cal_classes):
                 d[("m", names[1], desc)] = names[0]
         m[c.names[1]] = d
     return m
+
+
+def collect_provenance(ext, mc):
+    """汇总 mapping 来源版本：优先读 fetch.py 写的 manifest.json，其次从 raw/ 文件名推断。"""
+    prov = {"mc": mc}
+    manifest = os.path.join(ext, "manifest.json")
+    if os.path.exists(manifest):
+        try:
+            with open(manifest, "r", encoding="utf-8") as f:
+                prov.update(json.load(f))
+        except Exception:
+            pass
+    raw = os.path.join(HERE, "raw", mc)
+    patterns = [
+        ("calamus_gen1", "calamus-intermediary-gen1-", "-v2.jar"),
+        ("calamus_gen2", "calamus-intermediary-gen2-", "-v2.jar"),
+        ("feather_gen1", "feather-gen1-", "-v2.jar"),
+        ("feather_gen2", "feather-gen2-", "-v2.jar"),
+        ("mcp_srg", "mcp-", "-srg.zip"),
+    ]
+    if os.path.isdir(raw):
+        names = os.listdir(raw)
+        for key, prefix, suffix in patterns:
+            if prov.get(key):
+                continue
+            for fn in names:
+                if fn.startswith(prefix) and fn.endswith(suffix):
+                    prov[key] = fn[len(prefix):-len(suffix)]
+                    break
+        if not prov.get("mcp_names"):
+            for fn in names:
+                if fn.startswith("mcp_stable-") and fn.endswith(".zip"):
+                    prov["mcp_names"] = "mcp_stable " + fn[len("mcp_stable-"):-len(".zip")]
+                    break
+                if fn.startswith("mcp_snapshot-") and fn.endswith(".zip"):
+                    prov["mcp_names"] = "mcp_snapshot " + fn[len("mcp_snapshot-"):-len(".zip")]
+                    break
+    prov.setdefault("mc", mc)
+    return prov
 
 
 def build_index(ext, mc):
@@ -217,6 +272,29 @@ def build_index(ext, mc):
                         e = slot(r, "m", ("#" + named, obf_desc), None, obf_desc)
                     e[col_i] = named
 
+    # ---- 3.5) 跨类回填 named 名 ----
+    # SRG 对同一覆写族（接口实现 / 父类覆写）给同一个 func_/field_ 名；feather 的 named
+    # 名对整个族一致，但 intermediary 名可能每个类不同。所以只回填 named（feather1/feather2），
+    # 不回填 intermediary。若同一族出现多个不同 named 值则视为歧义，跳过。
+    families = {}
+    for r in recs.values():
+        for e in r["m"]:
+            if e[M_SRG]:
+                families.setdefault(("m", e[M_SRG], e[M_DESC]), []).append(e)
+        for e in r["f"]:
+            if e[M_SRG]:
+                families.setdefault(("f", e[M_SRG]), []).append(e)
+    for arr in families.values():
+        if len(arr) < 2:
+            continue
+        for col in (M_F1, M_F2):
+            vals = {e[col] for e in arr if e[col]}
+            if len(vals) == 1:
+                value = next(iter(vals))
+                for e in arr:
+                    if not e[col]:
+                        e[col] = value
+
     # ---- 4) 输出 ----
     out_classes = []
     n_fields = n_methods = 0
@@ -232,6 +310,7 @@ def build_index(ext, mc):
         "version": mc,
         "built": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "namespaces": NS,
+        "provenance": collect_provenance(ext, mc),
         "counts": {
             "classes": len(out_classes),
             "fields": n_fields,
@@ -311,12 +390,15 @@ def search(index, query, ns=None, kind=None, exact=False, limit=20, allow_ctors=
     for ci, (names, fields, methods) in enumerate(cls):
         if kind in (None, "class"):
             best = 0
+            best_i = 0
             for i, n in enumerate(names):
                 if ns is not None and NS[i] not in ns:
                     continue
-                best = max(best, name_score(ql, n, fuzzy))
+                s = name_score(ql, n, fuzzy)
+                if s > best:
+                    best, best_i = s, i
             if best and (not exact or best >= 92):
-                hits.append((best, 0, ci, None, None))
+                hits.append((best, 0, ci, None, best_i))
         for kind_name, bucket in (("field", fields), ("method", methods)):
             if kind not in (None, kind_name):
                 continue
@@ -386,7 +468,7 @@ def cmd_search(args):
             else:
                 out.append({"kind": "field" if k == 1 else "method",
                             "owner": dict(zip(NS, names)),
-                            "names": dict(zip(NS, e[:7])), "desc": e[M_DESC]})
+                            "names": member_names(e), "desc": e[M_DESC]})
         print(json.dumps(out, ensure_ascii=False, indent=2))
         return 0
     if not hits:
