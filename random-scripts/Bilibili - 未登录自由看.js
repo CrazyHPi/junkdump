@@ -51,7 +51,7 @@
   'use strict';
 
   // 用于确认当前运行的是哪一版（控制台应能看到这一行）
-  console.log('[Bilibili脚本] build local-2026-11-30.3 启动（v5.0.0-alpha.5 + 画质可达目标修复）');
+  console.log('[Bilibili脚本] build local-2026-11-30.4 启动（v5.0.0-alpha.5 + 画质可达目标/最高档审计修复）');
 
   // 最早保存原生 fetch，避免后续自劫持互相递归
   const nativePageFetch = (unsafeWindow.fetch || fetch).bind(unsafeWindow);
@@ -378,7 +378,7 @@
       if (!player) return false;
       try {
         const nowQn = getCurrentPlayerQuality(player);
-        if (nowQn != null && nowQn >= target) return true; // 已是可达最高档，别再重复切/重载
+        if (nowQn != null && nowQn === target) return true; // 已在目标档，别再重复切/重载；高于偏好时仍需降到偏好档
       } catch (e) {}
 
       // 部分版本优先 setQuality
@@ -464,7 +464,7 @@
     let n = 0;
     const tick = () => {
       const cur = getCurrentPlayerQuality(unsafeWindow.player);
-      if (cur != null && cur >= getEffectiveTargetQn()) return; // 已达标，停止后续重试
+      if (cur != null && cur === getEffectiveTargetQn()) return; // 已在目标档，停止后续重试
       forcePlayerTargetQuality('retry-' + n);
       n += 1;
       if (n < times) setTimeout(tick, gap);
@@ -1421,7 +1421,7 @@
   const QN_TO_NAME = { 16: '360P', 32: '480P', 64: '720P', 74: '720P60', 80: '1080P', 112: '1080P+', 116: '1080P60', 120: '4K', 125: 'HDR', 126: '杜比', 127: '8K' };
   const qnName = (qn) => QN_TO_NAME[qn] || (qn ? qn + 'P档' : '未知');
 
-  // 从 playurl 响应里提取「该视频最高存在哪一档」：dash / accept_quality / support_formats / quality 取最大
+  // 从 playurl 响应里提取「该视频实际下发、可播放的最高档」：只看 dash.video[].id / durl.quality
   function recordVideoMaxQn(json, requestKey = '') {
     try {
       const d = json?.data;
@@ -1430,15 +1430,18 @@
         ? Math.max(...d.dash.video.map(v => Number(v.id) || 0)) : 0;
       const durlMax = Array.isArray(d.durl) && d.durl.length
         ? Math.max(Number(d.quality) || 0, ...d.durl.map(x => Number(x.quality) || 0)) : 0;
-      const formatMax = Array.isArray(d.support_formats) && d.support_formats.length
-        ? Math.max(...d.support_formats.map(f => Number(f?.quality) || 0)) : 0;
-      // 关键：只把「实际下发、可播放的流」当作可达上限。
-      // accept_quality / support_formats 经常把需要登录/会员的高档也列出来，不能当作视频真实上限，
-      // 否则 480/720 视频会被误判成「能切 1080」，从而反复重签、反复切档导致卡顿。
-      const declared = dashMax > 0 ? dashMax : (durlMax > 0 ? durlMax : formatMax);
+      // 只把「实际下发、可播放的流」当作可达上限。
+      // accept_quality / support_formats 会把需要登录/会员的高档也列出来，不能当真实上限；
+      // 完全没有 dash/durl 的响应（预览/试看壳）也不记录，避免把壳里的高档当成本视频上限。
+      const declared = dashMax > 0 ? dashMax : durlMax;
       if (declared > 0) {
+        // 换了视频/分P（requestKey 变化）时重新计算，避免沿用上一段视频的最高档
+        if (requestKey && _videoMaxKey && requestKey !== _videoMaxKey) {
+          _videoMaxQn = 0;
+          _learnedCapQn = 0;
+        }
+        if (requestKey) _videoMaxKey = requestKey;
         _videoMaxQn = Math.max(_videoMaxQn || 0, declared);
-        _videoMaxKey = requestKey || _videoMaxKey;
       }
       return _videoMaxQn;
     } catch (e) { return _videoMaxQn; }
@@ -1529,28 +1532,33 @@
       if (maxQn > 0) {
         // 优先展示用户目标档（若流里已有）
         data.quality = maxQn >= target ? target : maxQn;
-        if (Array.isArray(data.accept_quality)) {
-          const set = new Set(data.accept_quality);
+        // 只保留「实际存在的档」：<= maxQn。不能凭空补 64/80，否则 480P 视频的菜单/支持列表里
+        // 会冒出 720/1080，播放器就可能去尝试切一个不存在的档。
+        if (Array.isArray(data.accept_quality) && data.accept_quality.length) {
+          const set = new Set(
+            data.accept_quality.map(Number).filter(q => Number.isFinite(q) && q > 0 && q <= maxQn)
+          );
           set.add(maxQn);
-          if (maxQn >= target) set.add(target);
           data.accept_quality = [...set].sort((a, b) => b - a);
         } else {
-          data.accept_quality = [maxQn, 64, 32, 16].filter((v, i, a) => a.indexOf(v) === i);
+          data.accept_quality = [maxQn, 64, 32, 16]
+            .filter((v, i, a) => v > 0 && v <= maxQn && a.indexOf(v) === i)
+            .sort((a, b) => b - a);
         }
-      }
 
-      // support_formats：去掉 need_login / need_vip，让清晰度菜单可点 1080
-      if (Array.isArray(data.support_formats)) {
-        data.support_formats = data.support_formats.map((fmt) => {
-          if (!fmt || typeof fmt !== 'object') return fmt;
-          const next = { ...fmt };
-          if (next.quality != null && next.quality <= maxQn) {
-            next.need_login = false;
-            next.need_vip = false;
-            delete next.attribute;
-          }
-          return next;
-        });
+        // support_formats：删掉高于实际最高档的条目，并去掉可达档的 need_login / need_vip
+        if (Array.isArray(data.support_formats)) {
+          data.support_formats = data.support_formats
+            .filter(fmt => !fmt || typeof fmt !== 'object' || fmt.quality == null || Number(fmt.quality) <= maxQn)
+            .map((fmt) => {
+              if (!fmt || typeof fmt !== 'object') return fmt;
+              const next = { ...fmt };
+              next.need_login = false;
+              next.need_vip = false;
+              delete next.attribute;
+              return next;
+            });
+        }
       }
 
       return json;
@@ -1636,7 +1644,7 @@
       const signed = await buildPlayurlUrl(rawUrl, useTryLook);
       const res = await nativePageFetch(signed, { credentials: 'include', method: 'GET' });
       const json = await parseFetchResponseJson(res);
-      recordVideoMaxQn(json);
+      recordVideoMaxQn(json, getPlayurlRequestKey(rawUrl));
       return { res, json };
     };
 
@@ -3199,6 +3207,8 @@
     };
     patchTrialFlags(Object);
     if (unsafeWindow.Object && unsafeWindow.Object !== Object) patchTrialFlags(unsafeWindow.Object);
+    // 客户端模式下也刷新一次默认画质，避免上一次看 480/720 视频留下的 localStorage 默认档把新视频卡在低档
+    patchPlayerProfileQuality();
 
     // 参考用户提供的 v50 脚本：不改写全局定时器，避免干扰站点心跳与进度上报。
     // 试用按钮与画质请求共用冷却，已达标或状态未知时不触碰播放器。
